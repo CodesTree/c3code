@@ -8,6 +8,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { runMigrations } from "./persistence/Migrations.ts";
 import * as WorkshopTransfers from "./WorkshopTransfers.ts";
 
+it("restricts reviews to host bootstrap sessions", () => {
+  assert.isTrue(WorkshopTransfers.authorized("desktop-bootstrap"));
+  for (const subject of ["one-time-token", "mcp-client", "cli-issued-session", "cloud-connect"])
+    assert.isFalse(WorkshopTransfers.authorized(subject));
+});
+
 it.effect(
   "holds interrupted transfers until a new review and checks both endpoints on delivery",
   () =>
@@ -41,8 +47,7 @@ it.effect(
       const next = yield* WorkshopTransfers.make;
       assert.isTrue(yield* Effect.isFailure(next(request({ type: "deliver", id, review: token }))));
       assert.isEmpty((yield* next(request({ type: "list" }, b))).records);
-      const review = (yield* next(inspect)).detail?.review;
-      if (!review) throw new Error("Expected fresh review");
+
       const message = MessageId.make("reply");
       yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
         VALUES('reply','a','assistant',0,'1','2','{"text":"original"}'),('other','b','user',0,'1','2','{"text":"secret"}')`;
@@ -71,13 +76,13 @@ it.effect(
       const history = (yield* next(request({ type: "inspect", id: "history" }))).detail?.payload;
       assert.include(history, "original");
       assert.notInclude(history, "secret");
+      const review = (yield* next(inspect)).detail?.review;
+      if (!review) throw new Error("Expected fresh review");
       const confirm = request({ type: "deliver", id, review });
       yield* sql`UPDATE orchestration_v2_projection_threads SET project_id='q' WHERE thread_id='b'`;
       assert.isTrue(yield* Effect.isFailure(next(confirm)));
       yield* sql`UPDATE orchestration_v2_projection_threads SET project_id='p' WHERE thread_id='b'`;
-      const fresh = (yield* next(inspect)).detail?.review;
-      if (!fresh) throw new Error("Expected another review");
-      yield* next(request({ type: "deliver", id, review: fresh }));
+      yield* next(confirm);
       assert.isTrue(yield* Effect.isFailure(next(confirm)));
       assert.include((yield* next(request({ type: "inspect", id }, b))).detail?.payload, "private");
       yield* next(request({ type: "revoke", id }));

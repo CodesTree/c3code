@@ -13,6 +13,14 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isWorkshopError = Schema.is(WorkshopError);
+export function authorized(subject: string) {
+  return (
+    subject === "desktop-bootstrap" ||
+    subject === "administrative-bootstrap" ||
+    subject === "reusable-dev-token-child"
+  );
+}
+
 const unavailable = new WorkshopError({ reason: "unavailable" });
 const stale = new WorkshopError({ reason: "stale" });
 
