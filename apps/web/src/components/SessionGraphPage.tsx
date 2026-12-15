@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { WorkshopGlobalKnowledge } from "./WorkshopGlobalKnowledge";
 import { WorkshopInbox } from "./WorkshopInbox";
 import { useClientSettings } from "../hooks/useSettings";
 import { isElectron } from "~/env";
@@ -57,6 +58,7 @@ export default function SessionGraphPage() {
   const scopedProject = scope ? projectRefs.get(scope) : undefined;
   const scopedEnvId = scopedProject?.environmentId ?? null;
   const scopedProjectId = scopedProject?.projectId ?? null;
+  const knowledgeEnvId = scopedEnvId ?? connectedIds[0] ?? null;
   async function fetchOverviewData(
     targets: readonly { environmentId: EnvironmentId; projectId: ProjectId | null }[],
   ) {
@@ -183,6 +185,9 @@ export default function SessionGraphPage() {
               </>
             )}
           </div>
+          {inbox && knowledgeEnvId && (
+            <WorkshopGlobalKnowledge key={knowledgeEnvId} environmentId={knowledgeEnvId} />
+          )}
           {inbox && overview.pending.length > 0 && (
             <div
               role="status"

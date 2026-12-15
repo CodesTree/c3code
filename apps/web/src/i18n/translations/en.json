@@ -23283,5 +23283,16 @@
   "42cf7e8be1522bfd": "Reconstructed conversation",
   "b5b997a3d4a241aa": "Authored summary",
   "a5c50e5fdeb0bbdb": "No completed tool outputs yet.",
-  "86328fbf21d5404d": "Original source records are no longer available; showing captured snapshot."
+  "86328fbf21d5404d": "Original source records are no longer available; showing captured snapshot.",
+  "0157f2ca0b063755": "Skill",
+  "bea8da9ebd65efe0": "Policy",
+  "063404cd5a667474": "Profile",
+  "c76878d80e0b0727": "Lesson",
+  "b18e3e588eda37c4": "Approved",
+  "d944d473b825a40b": "Global knowledge",
+  "c613a25cec3f6abc": "Approved entries are shared across projects on this host. Do not include confidential project data.",
+  "b8280dcc9dac7ca8": "Title",
+  "bad8bbecdafdfe0a": "Category",
+  "a7f28cc2394fa1a7": "Knowledge entry",
+  "86bfb0753e22efa6": "Approve global entry"
 }
