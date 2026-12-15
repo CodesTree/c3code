@@ -82,8 +82,15 @@ it.effect(
       yield* sql`UPDATE orchestration_v2_projection_threads SET project_id='q' WHERE thread_id='b'`;
       assert.isTrue(yield* Effect.isFailure(next(confirm)));
       yield* sql`UPDATE orchestration_v2_projection_threads SET project_id='p' WHERE thread_id='b'`;
-      yield* next(confirm);
       assert.isTrue(yield* Effect.isFailure(next(confirm)));
+      const fresh = (yield* next(inspect)).detail?.review;
+      if (!fresh) throw new Error("Expected a new review after the project changed");
+      const deliver = request({ type: "deliver", id, review: fresh });
+      yield* next(deliver);
+      assert.isTrue(yield* Effect.isFailure(next(deliver)));
+      yield* sql`UPDATE orchestration_v2_projection_threads SET project_id='q' WHERE thread_id='a'`;
+      assert.isEmpty((yield* next(request({ type: "list" }, b))).records);
+      yield* sql`UPDATE orchestration_v2_projection_threads SET project_id='p' WHERE thread_id='a'`;
       assert.include((yield* next(request({ type: "inspect", id }, b))).detail?.payload, "private");
       yield* next(request({ type: "revoke", id }));
       assert.isTrue(yield* Effect.isFailure(next(request({ type: "inspect", id }, b))));

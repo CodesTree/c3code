@@ -67,13 +67,25 @@ const snapshot = Effect.fn("WorkshopTransfers.snapshot")(function* (
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
-  let reviewed: { id: string; token: string; payload: string } | undefined;
+  let reviewed:
+    | {
+        id: string;
+        token: string;
+        payload: string;
+        source: string;
+        target: string | null;
+        reason: string;
+        projectId: string;
+      }
+    | undefined;
 
   const transact = Effect.fn("WorkshopTransfers.transact")(function* ({
     projectId,
     threadId,
     action,
   }: WorkshopRequest) {
+    const approval = reviewed;
+    if (action.type === "deliver" || action.type === "inspect") reviewed = undefined;
     const live = (id: string) => sql`
       SELECT 1 FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id
       WHERE t.thread_id = ${id} AND t.project_id = ${projectId} AND t.archived_at IS NULL AND t.deleted_at IS NULL
@@ -94,9 +106,9 @@ export const make = Effect.gen(function* () {
         VALUES(${action.id},${projectId},${threadId},${action.target},${action.reason},${action.content.kind},${eventId},${payload},${now})`;
     } else if (action.type !== "list") {
       const [row] = yield* sql<
-        Pick<WorkshopSummary, "status" | "source" | "target"> & { payload: string }
+        Pick<WorkshopSummary, "status" | "source" | "target" | "reason"> & { payload: string }
       >`
-        SELECT status,source,target,payload FROM workshop_transfers WHERE id=${action.id} AND project_id=${projectId}
+        SELECT status,source,target,reason,payload FROM workshop_transfers WHERE id=${action.id} AND project_id=${projectId}
         AND (source=${threadId} OR (status='delivered' AND (target=${threadId} OR target IS NULL)))`;
       if (!row || row.status === "revoked") return yield* unavailable;
       if (action.type === "revoke") {
@@ -111,16 +123,28 @@ export const make = Effect.gen(function* () {
         if (action.type === "deliver") {
           if (
             row.status !== "pending" ||
-            reviewed?.id !== action.id ||
-            action.review !== reviewed.token ||
-            reviewed.payload !== row.payload
+            approval?.id !== action.id ||
+            approval.projectId !== projectId ||
+            approval.source !== row.source ||
+            approval.target !== row.target ||
+            approval.reason !== row.reason ||
+            action.review !== approval.token ||
+            approval.payload !== row.payload
           )
             return yield* stale;
-          reviewed = undefined;
           yield* sql`UPDATE workshop_transfers SET status='delivered',decided_at=${now} WHERE id=${action.id} AND status='pending'`;
         } else {
           const review = row.status === "pending" ? yield* random.uuidV4() : null;
-          if (review) reviewed = { id: action.id, token: review, payload: row.payload };
+          if (review)
+            reviewed = {
+              id: action.id,
+              token: review,
+              payload: row.payload,
+              projectId,
+              source: row.source,
+              target: row.target,
+              reason: row.reason,
+            };
           detail = { id: action.id, payload: row.payload, review };
         }
       }
@@ -128,7 +152,9 @@ export const make = Effect.gen(function* () {
     const records = yield* sql<WorkshopSummary>`
       SELECT id,source,target,reason,kind,event_id AS eventId,status,created_at AS createdAt,decided_at AS decidedAt
       FROM workshop_transfers WHERE project_id=${projectId}
-      AND (source=${threadId} OR (status='delivered' AND (target=${threadId} OR target IS NULL)))
+      AND (source=${threadId} OR (status='delivered' AND (target=${threadId} OR target IS NULL)
+        AND EXISTS(SELECT 1 FROM orchestration_v2_projection_threads t WHERE t.thread_id=workshop_transfers.source
+          AND t.project_id=${projectId} AND t.deleted_at IS NULL AND t.archived_at IS NULL)))
       ORDER BY status='pending' DESC, created_at DESC LIMIT 100`;
     const messages = yield* sql<
       WorkshopResult["messages"][number]
