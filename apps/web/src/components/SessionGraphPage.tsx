@@ -153,7 +153,13 @@ export default function SessionGraphPage() {
                 }
               >{gt`Open thread`}</Button>
             </div>
-            {inbox && <WorkshopInbox key={active.key} thread={active.thread} threads={threads} />}
+            {inbox && (
+              <WorkshopInbox
+                key={JSON.stringify([active.key, active.projectKey])}
+                thread={active.thread}
+                threads={threads}
+              />
+            )}
             <WorkflowThreadPane
               key={active.key}
               viaEnvironmentId={ref.environmentId}

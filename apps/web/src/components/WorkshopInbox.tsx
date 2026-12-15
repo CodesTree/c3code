@@ -1,8 +1,14 @@
 import { randomUUID } from "../lib/utils";
 import { useAtomValue } from "@effect/atom-react";
-import type { WorkshopRequest, WorkshopResult } from "@t3tools/contracts";
+import { Checkbox } from "./ui/checkbox";
+import type {
+  MessageId,
+  WorkshopContent,
+  WorkshopRequest,
+  WorkshopResult,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import type { ThreadShell } from "../types";
@@ -23,7 +29,7 @@ export function WorkshopInbox({
   const allowed = useAtomValue(serverEnvironment.workshopTransfer.permissionAtom(environmentId));
   const send = useAtomCommand(serverEnvironment.workshopTransfer, { reportFailure: false });
   const [data, setData] = useState<WorkshopResult | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [target, setTarget] = useState("");
   const [reason, setReason] = useState("");
@@ -34,10 +40,14 @@ export function WorkshopInbox({
   const title = (id: string | null) =>
     id === null ? gt`Project knowledge` : (peers.find((t) => t.id === id)?.title ?? id);
   const receiver = peers.find((t) => t.id === target)?.id;
-  async function run(action: WorkshopRequest["action"]) {
+  function run(action: WorkshopRequest["action"]) {
     setBusy(true);
     setFailed(false);
+    return submit(action);
+  }
+  async function submit(action: WorkshopRequest["action"]) {
     const result = await send({ environmentId, input: { projectId, threadId, action } });
+    if (action.type === "prepare" && action.content.kind === "reply") setWatch(null);
     setBusy(false);
     if (result._tag === "Failure") {
       setData(null);
@@ -46,10 +56,73 @@ export function WorkshopInbox({
     }
     setData(result.value);
     if (action.type === "prepare") {
+      setSelected([]);
+      setFields({ decisions: "", constraints: "", findings: "", references: "" });
       setText("");
       setReason("");
     }
   }
+  const modes = {
+    note: gt`Note`,
+    handoff: gt`Structured handoff`,
+    history: gt`Conversation text`,
+    selection: gt`Selected messages`,
+    reply: gt`Next reply`,
+  };
+  const [mode, setMode] = useState<keyof typeof modes>("note");
+  const [selected, setSelected] = useState<readonly MessageId[]>([]);
+  const [fields, setFields] = useState({
+    decisions: "",
+    constraints: "",
+    findings: "",
+    references: "",
+  });
+  const [watch, setWatch] = useState<{
+    target: ThreadShell["id"];
+    reason: string;
+    since: string | null;
+    id: string;
+  } | null>(null);
+  const latest = thread.latestRun;
+  const reply = latest?.status === "completed" ? latest.assistantMessageId : null;
+  const staging = watch && reply && watch.since !== reply;
+  const busy = sending || !!staging;
+  const prepareReply = useEffectEvent(submit);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stage a single review when the native session publishes a completed reply.
+  useEffect(() => {
+    if (!allowed || !data || !watch || sending || !reply || watch.since === reply) return;
+    void prepareReply({
+      type: "prepare",
+      target: watch.target,
+      id: watch.id,
+      reason: watch.reason,
+      content: { kind: "reply", message: reply },
+    });
+  }, [allowed, data, watch, sending, reply]);
+  const labels = {
+    decisions: gt`Decisions`,
+    constraints: gt`Constraints`,
+    findings: gt`Findings`,
+    references: gt`References`,
+  };
+  const content: WorkshopContent | null =
+    mode === "handoff"
+      ? { kind: "handoff", objective: text.trim(), ...fields }
+      : mode === "selection"
+        ? { kind: "selection", messages: selected }
+        : mode === "history"
+          ? { kind: "history" }
+          : mode === "note"
+            ? { kind: "note", text: text.trim() }
+            : null;
+  const ready =
+    mode === "reply"
+      ? !!receiver && !watch
+      : mode === "selection"
+        ? selected.length > 0
+        : mode === "history"
+          ? true
+          : !!text.trim();
   if (!allowed) return null;
   const states = { pending: gt`Pending review`, delivered: gt`Delivered`, revoked: gt`Revoked` };
   const detail = data?.detail;
@@ -60,7 +133,11 @@ export function WorkshopInbox({
           variant="ghost"
           size="sm"
           disabled={busy}
-          onClick={() => (data ? setData(null) : void run({ type: "list" }))}
+          onClick={() => {
+            setWatch(null);
+            if (data) setData(null);
+            else void run({ type: "list" });
+          }}
           aria-expanded={!!data}
         >{gt`Context inbox`}</Button>
         {data && (
@@ -102,28 +179,90 @@ export function WorkshopInbox({
             maxLength={256}
             onChange={(e) => setReason(e.target.value)}
           />
-          <Textarea
-            placeholder={gt`Note`}
-            aria-label={gt`Note`}
-            value={text}
-            maxLength={8192}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <Button
-            size="sm"
-            disabled={
-              busy || (!receiver && target !== "@project") || !text.trim() || !reason.trim()
-            }
-            onClick={() =>
-              void run({
-                type: "prepare",
-                id: randomUUID(),
-                target: receiver ?? null,
-                reason: reason.trim(),
-                content: { kind: "note", text: text.trim() },
-              })
-            }
-          >{gt`Prepare for review`}</Button>
+          <Select
+            value={mode}
+            onValueChange={(v) => {
+              if (v) setMode(v);
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={gt`Context`}>
+              <SelectValue>{modes[mode]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {Object.entries(modes).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+          {(mode === "note" || mode === "handoff") && (
+            <Textarea
+              aria-label={mode === "note" ? gt`Note` : gt`Objective`}
+              placeholder={mode === "note" ? gt`Note` : gt`Objective`}
+              value={text}
+              maxLength={8192}
+              onChange={(e) => setText(e.target.value)}
+            />
+          )}
+          {mode === "handoff" &&
+            (["decisions", "constraints", "findings", "references"] as const).map((k) => (
+              <Textarea
+                key={k}
+                rows={1}
+                aria-label={labels[k]}
+                placeholder={labels[k]}
+                maxLength={4096}
+                value={fields[k]}
+                onChange={(e) => setFields({ ...fields, [k]: e.target.value })}
+              />
+            ))}
+          {mode === "selection" && (
+            <div className="max-h-36 space-y-2 overflow-auto">
+              {data.messages.map((m) => (
+                <label className="flex gap-2 wrap-anywhere" key={m.id}>
+                  <Checkbox
+                    checked={selected.includes(m.id)}
+                    onCheckedChange={(checked) =>
+                      setSelected(
+                        checked ? [...selected, m.id] : selected.filter((id) => id !== m.id),
+                      )
+                    }
+                  />
+                  {m.role} · {m.preview}
+                </label>
+              ))}
+            </div>
+          )}
+          {mode === "history" && (
+            <p>{gt`Reconstructed from available messages. Attachments are references only.`}</p>
+          )}
+          {mode === "reply" && (
+            <p>{gt`Keep this inbox open to prepare the next reply for review.`}</p>
+          )}
+          {watch ? (
+            <Button size="sm" onClick={() => setWatch(null)}>{gt`Stop watching`}</Button>
+          ) : (
+            <Button
+              size="sm"
+              disabled={busy || (!receiver && target !== "@project") || !ready || !reason.trim()}
+              onClick={() => {
+                const id = randomUUID();
+                if (content)
+                  void run({
+                    type: "prepare",
+                    id,
+                    target: receiver ?? null,
+                    reason: reason.trim(),
+                    content,
+                  });
+                else if (receiver)
+                  setWatch({ target: receiver, id, reason: reason.trim(), since: reply });
+              }}
+            >
+              {mode === "reply" ? gt`Watch next reply` : gt`Prepare for review`}
+            </Button>
+          )}{" "}
           {data.records.map((row) => (
             <div key={row.id} className="space-y-1 border-t pt-2 wrap-anywhere">
               <p className="font-medium">{row.reason}</p>
@@ -131,7 +270,8 @@ export function WorkshopInbox({
                 {title(row.source)} → {title(row.target)}
               </p>
               <p className="text-xs text-muted-foreground">
-                {states[row.status]} · {new Date(row.decidedAt ?? row.createdAt).toLocaleString()}
+                {modes[row.kind]} · {states[row.status]} ·{" "}
+                {new Date(row.decidedAt ?? row.createdAt).toLocaleString()}
               </p>
               {row.status !== "revoked" && (
                 <div className="flex gap-2">
