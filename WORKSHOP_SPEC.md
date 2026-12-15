@@ -499,33 +499,27 @@ Use versioned releases, update detection and owner approval before installation.
 
 Exclude secrets, confidential project data and raw execution logs unless explicitly authorized.
 
-### D48 — Pi Durable
+### D48 — Durable execution using T3 Code
 
-Use Pi Durable as the preferred technology for preserving supported conversations and execution state across process restarts, crashes and deployments.
+First evaluate whether T3 Code's existing thread persistence, Workflows engine and recovery mechanisms can preserve supported conversations and factory execution state across process restarts, crashes and deployments.
 
-Investigate the official Pi Durable implementation and documentation:
-
-https://earendil.com/posts/pi-durable/
-
-Validate its current API, licensing, stability, storage model, recovery semantics and compatibility before production adoption.
-
-Do not assume Pi Durable can directly persist arbitrary Codex or Claude Code sessions.
+Validate which operations each coding engine can resume. Distinguish restored conversation history from a resumable native turn and from a safely repeatable external operation.
 
 ## 11. System architecture and T3 Code integration
 
 ### D49 — Preferred durability integration
 
-Investigate Pi Durable as a durability layer for factory orchestration while preserving existing native T3 Code coding engines.
+Investigate how existing T3 Code workflow steps, checkpoints and approvals can coordinate factory runs through native coding engine adapters.
 
 Do not replace existing coding engines to obtain durable execution.
 
-Validate how Pi Durable custom tasks, persistence and recovery mechanisms can interact with native engine adapters.
+Verify that interrupted factory work remains suspended until the owner confirms recovery, while preserving normal T3 Code session behavior.
 
 If this integration is not feasible, present evidence, limitations and alternative architectures for owner approval.
 
 ### D50 — LangGraph
 
-Defer LangGraph adoption until the capabilities of Pi Durable and T3 Code have been evaluated.
+Defer LangGraph adoption until T3 Code's existing capabilities have been evaluated.
 
 Avoid introducing competing orchestration engines, schedulers or duplicate state systems.
 
@@ -622,7 +616,7 @@ Map every approved requirement to existing functionality, required extensions or
 
 Identify the smallest practical integration boundaries.
 
-### Pi Durable feasibility experiment
+### T3 Code durability feasibility experiment
 
 After approval of the experimental approach and required dependencies, demonstrate:
 
@@ -649,7 +643,7 @@ Produce:
 - Existing capability and reuse inventory.
 - Requirement-to-implementation traceability matrix.
 - Proposed target architecture with visual diagrams.
-- Pi Durable feasibility findings.
+- T3 Code durability feasibility findings.
 - Coding engine capability matrix.
 - Security and authorization model.
 - Proposed storage and recovery model.
@@ -669,7 +663,7 @@ Implement project and global graph views, native session integration, expandable
 
 ### Phase 2 — Context and durable execution
 
-Implement context relationships, authorized communication, knowledge isolation, checkpointing, Pi Durable integration where validated and recovery mechanisms.
+Implement context relationships, authorized communication, knowledge isolation, checkpointing and validated recovery mechanisms.
 
 ### Phase 3 — Factory MVP
 
@@ -742,7 +736,7 @@ Inspect the existing T3 Code repository and establish its actual architecture.
 
 Identify what can be reused, what must be extended and what cannot yet be supported.
 
-Prepare the repository assessment, proposed architecture and Pi Durable feasibility experiment plan.
+Prepare the repository assessment, proposed architecture and T3 Code durability feasibility experiment plan.
 
 Ask for approval before adding dependencies or making consequential architectural changes.
 
