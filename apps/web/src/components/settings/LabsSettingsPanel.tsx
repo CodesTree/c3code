@@ -124,6 +124,7 @@ function LabsSettings() {
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
+        <WorkshopRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <BackgroundCompactionRow />
@@ -295,6 +296,42 @@ function GuestLinksRow() {
         />
       }
     />
+  );
+}
+
+function WorkshopRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("workshop")}
+      devicePreference
+      description={gt`Enable Workshop features on this device.`}
+      control={
+        <Switch
+          checked={settings.workshopEnabled}
+          onCheckedChange={(workshopEnabled) => updateSettings({ workshopEnabled })}
+          aria-label={gt`Workshop`}
+        />
+      }
+    >
+      {settings.workshopEnabled ? (
+        <SettingsRow
+          title={gt`Session graph`}
+          devicePreference
+          description={gt`Explore threads across projects from the command palette.`}
+          control={
+            <Switch
+              checked={settings.sessionGraphEnabled}
+              onCheckedChange={(sessionGraphEnabled) => updateSettings({ sessionGraphEnabled })}
+              aria-label={gt`Session graph`}
+            />
+          }
+        />
+      ) : null}
+    </SettingsRow>
   );
 }
 
