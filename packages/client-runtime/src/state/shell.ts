@@ -388,24 +388,49 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
   // Every supervisor stage lands in one of these, and each publish wakes every reader of the
   // shell, so a stage that changes nothing here publishes nothing.
-  const setDisconnected = snapshotWriteLock
-    .withPermit(
-      Effect.gen(function* () {
-        const active = yield* Ref.get(activeSubscription);
-        const activeIsCurrent = active !== null && (yield* isCurrentSession(active.session));
-        if (!activeIsCurrent) {
-          syncAttemptId += 1;
-          yield* replaceActiveSubscription(null);
-          yield* cancelSyncWatchdog();
-          yield* Ref.set(awaitingCompletion, false);
-        }
-        yield* SubscriptionRef.updateSome(state, (current) => {
-          const status = shellStatusForSnapshot(current.snapshot);
-          return current.status === status ? Option.none() : Option.some({ ...current, status });
-        });
-      }),
-    )
-    .pipe(Effect.andThen(flushLiveShellSnapshot.pipe(Effect.forkScoped)), Effect.asVoid);
+  let accessGeneration = 0;
+  const setDisconnected = (revoked: boolean) =>
+    snapshotWriteLock
+      .withPermit(
+        Effect.gen(function* () {
+          const active = yield* Ref.get(activeSubscription);
+          const activeIsCurrent = active !== null && (yield* isCurrentSession(active.session));
+          if (revoked || !activeIsCurrent) {
+            syncAttemptId += 1;
+            yield* replaceActiveSubscription(null);
+            yield* cancelSyncWatchdog();
+            yield* Ref.set(awaitingCompletion, false);
+          }
+          if (revoked) {
+            accessGeneration += 1;
+            pendingLinkRows = new Set();
+            yield* Ref.set(origin, undefined);
+            yield* Ref.set(latestLive, Option.none());
+            yield* SubscriptionRef.set(state, EMPTY_SHELL_STATE);
+            // Clear after any in-flight save so it cannot repopulate the revoked shell.
+            yield* persistenceLock.withPermit(
+              Effect.gen(function* () {
+                lastPersisted = undefined;
+                yield* cache
+                  .clear(environmentId)
+                  .pipe(
+                    Effect.catch((error) =>
+                      Effect.logWarning("Could not clear revoked environment cache.").pipe(
+                        Effect.annotateLogs({ environmentId, ...safeErrorLogAttributes(error) }),
+                      ),
+                    ),
+                  );
+              }),
+            );
+            return;
+          }
+          yield* SubscriptionRef.updateSome(state, (current) => {
+            const status = shellStatusForSnapshot(current.snapshot);
+            return current.status === status ? Option.none() : Option.some({ ...current, status });
+          });
+        }),
+      )
+      .pipe(Effect.andThen(flushLiveShellSnapshot.pipe(Effect.forkScoped)), Effect.asVoid);
   const synchronizing = (current: EnvironmentShellState): Option.Option<EnvironmentShellState> =>
     current.status === "synchronizing" && Option.isNone(current.error)
       ? Option.none()
@@ -863,6 +888,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     loaded: ShellSnapshotLoader.ShellHttpSnapshot,
     identity: ShellOriginIdentity | null,
     session: RpcSession | undefined,
+    generation: number,
   ) {
     const { projectIdentities: _identities, ...deferred } = loaded;
     yield* cancelActiveFill;
@@ -875,8 +901,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       deferred.loadPullRequests === undefined ? [] : deferred.threads.map((thread) => thread.id),
     );
     yield* snapshotWriteLock.withPermit(
-      applyLocked([{ kind: "snapshot", snapshot }], identity, pendingLinkIds, session),
+      Effect.suspend(() =>
+        generation === accessGeneration
+          ? applyLocked([{ kind: "snapshot", snapshot }], identity, pendingLinkIds, session)
+          : Effect.succeed(false),
+      ),
     );
+    if (generation !== accessGeneration) return;
     const current = yield* SubscriptionRef.get(state);
     if (Option.isSome(current.snapshot)) {
       yield* fillDeferredPullRequests(deferred, current.snapshot.value);
@@ -892,6 +923,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     identity: ShellOriginIdentity | null,
     session: Effect.Effect<RpcSession | undefined>,
   ) {
+    const generation = accessGeneration;
     const held = yield* SubscriptionRef.get(state);
     const resumeFrom =
       Option.isSome(held.snapshot) &&
@@ -904,9 +936,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       omitOlderSettled: identity?.omitOlderSettled === true,
       ...(resumeFrom === undefined ? {} : { resumeFrom }),
     });
-    if (Option.isNone(answer)) return { kind: "failed" } satisfies HttpShellOutcome;
+    if (generation !== accessGeneration || Option.isNone(answer))
+      return { kind: "failed" } satisfies HttpShellOutcome;
     if ("resumable" in answer.value) return { kind: "resumable" } satisfies HttpShellOutcome;
-    yield* applyHttpSnapshot(answer.value, identity, yield* session);
+    yield* applyHttpSnapshot(answer.value, identity, yield* session, generation);
     return {
       kind: "snapshot",
       projectIdentities: answer.value.projectIdentities,
@@ -1305,7 +1338,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             }),
           );
         case "disconnected":
-          return setDisconnected;
+          return setDisconnected(
+            connectionState.phase === "blocked" &&
+              connectionState.lastFailure?.failureCause === "session_revoked",
+          );
         case "ready":
           return setReady;
       }

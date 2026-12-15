@@ -271,12 +271,12 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const probeDirectBearerHandshakeFailure = (
+  const probeDirectHandshakeFailure = (
     prepared: PreparedConnection,
-    bearerToken: string,
+    bearerToken: string | null,
     transportError: ConnectionAttemptError,
   ) =>
-    // Direct-header WebSockets skip /api/auth/websocket-ticket on the happy path, so
+    // Cookie and direct-header WebSockets skip /api/auth/websocket-ticket on the happy path, so
     // an HTTP 401/403 upgrade rejection surfaces as a generic transport error until probed.
     issueRemoteWebSocketTicket({
       httpBaseUrl: prepared.httpBaseUrl,
@@ -296,7 +296,9 @@ export const make = Effect.gen(function* () {
         onFailure: (mapped) =>
           Effect.fail(
             mapped._tag === "ConnectionBlockedError" &&
-              (mapped.reason === "authentication" || mapped.reason === "permission")
+              (bearerToken === null
+                ? mapped.failureCause === "session_revoked"
+                : mapped.reason === "authentication" || mapped.reason === "permission")
               ? mapped
               : transportError,
           ),
@@ -320,10 +322,13 @@ export const make = Effect.gen(function* () {
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
         const prepared = yield* resolver.prepare(routeEntry(entry, route));
-        const directBearerToken =
+        const directCredential =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
-            ? prepared.httpAuthorization.token
-            : undefined;
+            ? { bearerToken: prepared.httpAuthorization.token }
+            : prepared.target._tag === "PrimaryConnectionTarget" &&
+                prepared.httpAuthorization === null
+              ? { bearerToken: null }
+              : undefined;
         const session = yield* Effect.gen(function* () {
           yield* reportProgress({ stage: "opening", prepared });
           const opened = yield* sessions.connect(prepared);
@@ -333,11 +338,10 @@ export const make = Effect.gen(function* () {
         }).pipe(
           Effect.catchIf(
             (error) =>
-              directBearerToken !== undefined &&
+              directCredential !== undefined &&
               error._tag === "ConnectionTransientError" &&
               error.reason === "transport",
-            (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+            (error) => probeDirectHandshakeFailure(prepared, directCredential!.bearerToken, error),
           ),
         );
         // The server closes a socket when its session expires, unless the same key renewed it.

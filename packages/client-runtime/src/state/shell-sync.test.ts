@@ -22,6 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
   PrimaryConnectionTarget,
   type PreparedConnection,
   type SupervisorConnectionState,
@@ -431,6 +432,7 @@ describe("environment shell synchronization", () => {
 
   it.effect("publishes only the connection stages that change the shell", () =>
     Effect.gen(function* () {
+      const cleared = yield* Deferred.make<EnvironmentId>();
       const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
       const client = {
         [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
@@ -461,7 +463,7 @@ describe("environment shell synchronization", () => {
             saveVcsRefs: () => Effect.void,
             removeVcsRefs: () => Effect.void,
             clearVcsRefs: () => Effect.void,
-            clear: () => Effect.void,
+            clear: (id) => Deferred.succeed(cleared, id).pipe(Effect.asVoid),
           }),
         ),
         Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, {
@@ -499,6 +501,19 @@ describe("environment shell synchronization", () => {
       yield* report({ phase: "backoff", stage: null });
 
       expect(yield* Fiber.join(statuses)).toEqual(["live", "cached", "synchronizing", "cached"]);
+      expect(yield* Deferred.isDone(cleared)).toBe(false);
+      yield* SubscriptionRef.set(supervisor.session, Option.none());
+      yield* SubscriptionRef.set(supervisorState, {
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "blocked",
+        lastFailure: new ConnectionBlockedError({
+          reason: "authentication",
+          failureCause: "session_revoked",
+          detail: "Session revoked",
+        }),
+      });
+      expect(yield* Deferred.await(cleared)).toBe(TARGET.environmentId);
+      expect(Option.isNone((yield* SubscriptionRef.get(shellState)).snapshot)).toBe(true);
     }),
   );
 
