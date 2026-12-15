@@ -329,7 +329,24 @@ function WorkshopRow() {
               aria-label={gt`Session graph`}
             />
           }
-        />
+        >
+          {settings.sessionGraphEnabled && (
+            <SettingsRow
+              title={gt`Context inbox`}
+              devicePreference
+              description={gt`Review context transfers in the session graph on this host.`}
+              control={
+                <Switch
+                  checked={settings.workshopInboxEnabled}
+                  onCheckedChange={(workshopInboxEnabled) =>
+                    updateSettings({ workshopInboxEnabled })
+                  }
+                  aria-label={gt`Context inbox`}
+                />
+              }
+            />
+          )}
+        </SettingsRow>
       ) : null}
     </SettingsRow>
   );

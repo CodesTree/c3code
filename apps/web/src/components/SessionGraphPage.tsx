@@ -3,6 +3,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
+import { WorkshopInbox } from "./WorkshopInbox";
+import { useClientSettings } from "../hooks/useSettings";
 import { isElectron } from "~/env";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
@@ -34,7 +36,9 @@ export default function SessionGraphPage() {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [page, setPage] = useState(0);
-  const nodes = graphNodes(useVisibleThreadShells(), projects, scope, query);
+  const threads = useVisibleThreadShells();
+  const inbox = useClientSettings((settings) => settings.workshopInboxEnabled);
+  const nodes = graphNodes(threads, projects, scope, query);
   const last = Math.max(0, Math.ceil(nodes.length / pageSize) - 1);
   const current = Math.min(page, last);
   const visible = nodes.slice(current * pageSize, (current + 1) * pageSize);
@@ -149,6 +153,7 @@ export default function SessionGraphPage() {
                 }
               >{gt`Open thread`}</Button>
             </div>
+            {inbox && <WorkshopInbox key={active.key} thread={active.thread} threads={threads} />}
             <WorkflowThreadPane
               key={active.key}
               viaEnvironmentId={ref.environmentId}
