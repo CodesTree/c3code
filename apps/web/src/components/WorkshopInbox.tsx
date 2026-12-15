@@ -30,6 +30,7 @@ export function WorkshopInbox({
   const send = useAtomCommand(serverEnvironment.workshopTransfer, { reportFailure: false });
   const [data, setData] = useState<WorkshopResult | null>(null);
   const [sending, setBusy] = useState(false);
+  const [compose, setCompose] = useState(false);
   const [failed, setFailed] = useState(false);
   const [target, setTarget] = useState("");
   const [reason, setReason] = useState("");
@@ -55,6 +56,7 @@ export function WorkshopInbox({
       return;
     }
     setData(result.value);
+    if (action.type === "prepare" || action.type === "inspect") setCompose(false);
     if (action.type === "prepare") {
       setSelected([]);
       setFields({ decisions: "", constraints: "", findings: "", references: "" });
@@ -155,114 +157,135 @@ export function WorkshopInbox({
       {data && (
         <div className="max-h-[48dvh] space-y-3 overflow-auto px-3 pb-3">
           <p className="text-xs text-muted-foreground">{gt`Delivery stays in the graph. No agent will start.`}</p>
-          <Select value={target} onValueChange={(value) => setTarget(value ?? "")}>
-            <SelectTrigger size="sm" aria-label={gt`Recipient`}>
-              <SelectValue>
-                {target === "@project" ? title(null) : receiver ? title(receiver) : gt`Recipient`}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="@project">{title(null)}</SelectItem>
-              {peers
-                .filter((t) => t.id !== threadId)
-                .map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.title}
-                  </SelectItem>
-                ))}
-            </SelectPopup>
-          </Select>
-          <Input
-            placeholder={gt`Reason`}
-            aria-label={gt`Reason`}
-            value={reason}
-            maxLength={256}
-            onChange={(e) => setReason(e.target.value)}
-          />
-          <Select
-            value={mode}
-            onValueChange={(v) => {
-              if (v) setMode(v);
-            }}
-          >
-            <SelectTrigger size="sm" aria-label={gt`Context`}>
-              <SelectValue>{modes[mode]}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              {Object.entries(modes).map(([value, label]) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          {(mode === "note" || mode === "handoff") && (
-            <Textarea
-              aria-label={mode === "note" ? gt`Note` : gt`Objective`}
-              placeholder={mode === "note" ? gt`Note` : gt`Objective`}
-              value={text}
-              maxLength={8192}
-              onChange={(e) => setText(e.target.value)}
-            />
-          )}
-          {mode === "handoff" &&
-            (["decisions", "constraints", "findings", "references"] as const).map((k) => (
-              <Textarea
-                key={k}
-                rows={1}
-                aria-label={labels[k]}
-                placeholder={labels[k]}
-                maxLength={4096}
-                value={fields[k]}
-                onChange={(e) => setFields({ ...fields, [k]: e.target.value })}
-              />
-            ))}
-          {mode === "selection" && (
-            <div className="max-h-36 space-y-2 overflow-auto">
-              {data.messages.map((m) => (
-                <label className="flex gap-2 wrap-anywhere" key={m.id}>
-                  <Checkbox
-                    checked={selected.includes(m.id)}
-                    onCheckedChange={(checked) =>
-                      setSelected(
-                        checked ? [...selected, m.id] : selected.filter((id) => id !== m.id),
-                      )
-                    }
-                  />
-                  {m.role} · {m.preview}
-                </label>
-              ))}
-            </div>
-          )}
-          {mode === "history" && (
-            <p>{gt`Reconstructed from available messages. Attachments are references only.`}</p>
-          )}
-          {mode === "reply" && (
-            <p>{gt`Keep this inbox open to prepare the next reply for review.`}</p>
-          )}
-          {watch ? (
-            <Button size="sm" onClick={() => setWatch(null)}>{gt`Stop watching`}</Button>
-          ) : (
+          {data.records.length > 0 && (
             <Button
               size="sm"
-              disabled={busy || (!receiver && target !== "@project") || !ready || !reason.trim()}
-              onClick={() => {
-                const id = randomUUID();
-                if (content)
-                  void run({
-                    type: "prepare",
-                    id,
-                    target: receiver ?? null,
-                    reason: reason.trim(),
-                    content,
-                  });
-                else if (receiver)
-                  setWatch({ target: receiver, id, reason: reason.trim(), since: reply });
-              }}
+              variant="outline"
+              disabled={busy || !!watch}
+              aria-expanded={compose}
+              onClick={() => setCompose(!compose)}
             >
-              {mode === "reply" ? gt`Watch next reply` : gt`Prepare for review`}
+              {compose ? gt`Hide` : gt`New`}
             </Button>
-          )}{" "}
+          )}
+          {(compose || !data.records.length || watch) && (
+            <fieldset disabled={busy} className="min-w-0 space-y-2">
+              <Select value={target} onValueChange={(value) => setTarget(value ?? "")}>
+                <SelectTrigger size="sm" aria-label={gt`Recipient`}>
+                  <SelectValue>
+                    {target === "@project"
+                      ? title(null)
+                      : receiver
+                        ? title(receiver)
+                        : gt`Recipient`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="@project">{title(null)}</SelectItem>
+                  {peers
+                    .filter((t) => t.id !== threadId)
+                    .map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.title}
+                      </SelectItem>
+                    ))}
+                </SelectPopup>
+              </Select>
+              <Input
+                placeholder={gt`Reason`}
+                aria-label={gt`Reason`}
+                value={reason}
+                maxLength={256}
+                onChange={(e) => setReason(e.target.value)}
+              />
+              <Select
+                value={mode}
+                onValueChange={(v) => {
+                  if (v) setMode(v);
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={gt`Context`}>
+                  <SelectValue>{modes[mode]}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {Object.entries(modes).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              {(mode === "note" || mode === "handoff") && (
+                <Textarea
+                  aria-label={mode === "note" ? gt`Note` : gt`Objective`}
+                  placeholder={mode === "note" ? gt`Note` : gt`Objective`}
+                  value={text}
+                  maxLength={8192}
+                  onChange={(e) => setText(e.target.value)}
+                />
+              )}
+              {mode === "handoff" &&
+                (["decisions", "constraints", "findings", "references"] as const).map((k) => (
+                  <Textarea
+                    key={k}
+                    rows={1}
+                    aria-label={labels[k]}
+                    placeholder={labels[k]}
+                    maxLength={4096}
+                    value={fields[k]}
+                    onChange={(e) => setFields({ ...fields, [k]: e.target.value })}
+                  />
+                ))}
+              {mode === "selection" && (
+                <div className="max-h-36 space-y-2 overflow-auto">
+                  {data.messages.map((m) => (
+                    <label className="flex gap-2 wrap-anywhere" key={m.id}>
+                      <Checkbox
+                        checked={selected.includes(m.id)}
+                        onCheckedChange={(checked) =>
+                          setSelected(
+                            checked ? [...selected, m.id] : selected.filter((id) => id !== m.id),
+                          )
+                        }
+                      />
+                      {m.role} · {m.preview}
+                    </label>
+                  ))}
+                </div>
+              )}
+              {mode === "history" && (
+                <p>{gt`Reconstructed from available messages. Attachments are references only.`}</p>
+              )}
+              {mode === "reply" && (
+                <p>{gt`Keep this inbox open to prepare the next reply for review.`}</p>
+              )}
+              {watch ? (
+                <Button size="sm" onClick={() => setWatch(null)}>{gt`Stop watching`}</Button>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={
+                    busy || (!receiver && target !== "@project") || !ready || !reason.trim()
+                  }
+                  onClick={() => {
+                    const id = randomUUID();
+                    if (content)
+                      void run({
+                        type: "prepare",
+                        id,
+                        target: receiver ?? null,
+                        reason: reason.trim(),
+                        content,
+                      });
+                    else if (receiver)
+                      setWatch({ target: receiver, id, reason: reason.trim(), since: reply });
+                  }}
+                >
+                  {mode === "reply" ? gt`Watch next reply` : gt`Prepare for review`}
+                </Button>
+              )}
+            </fieldset>
+          )}
           {data.records.map((row) => (
             <div key={row.id} className="space-y-1 border-t pt-2 wrap-anywhere">
               <p className="font-medium">{row.reason}</p>
