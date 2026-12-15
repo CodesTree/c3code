@@ -4,8 +4,8 @@ import { Checkbox } from "./ui/checkbox";
 import type {
   MessageId,
   WorkshopContent,
-  WorkshopRequest,
   WorkshopResult,
+  WorkshopThreadAction,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -43,12 +43,12 @@ export function WorkshopInbox({
   const title = (id: string | null) =>
     id === null ? gt`Project knowledge` : (peers.find((t) => t.id === id)?.title ?? id);
   const receiver = peers.find((t) => t.id === target)?.id;
-  function run(action: WorkshopRequest["action"]) {
+  function run(action: WorkshopThreadAction) {
     setBusy(true);
     setFailed(false);
     return submit(action);
   }
-  async function submit(action: WorkshopRequest["action"]) {
+  async function submit(action: WorkshopThreadAction) {
     const result = await send({ environmentId, input: { projectId, threadId, action } });
     if (action.type === "prepare" && action.content.kind === "reply") setWatch(null);
     setBusy(false);

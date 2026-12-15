@@ -1,5 +1,7 @@
 import {
   WorkshopError,
+  type WorkshopGraphLink,
+  type WorkshopPendingReview,
   type WorkshopRequest,
   type WorkshopContent,
   type WorkshopResult,
@@ -79,11 +81,39 @@ export const make = Effect.gen(function* () {
       }
     | undefined;
 
-  const transact = Effect.fn("WorkshopTransfers.transact")(function* ({
-    projectId,
-    threadId,
-    action,
-  }: WorkshopRequest) {
+  const transact = Effect.fn("WorkshopTransfers.transact")(function* (request: WorkshopRequest) {
+    if (!("threadId" in request)) {
+      const scope = request.action.projectId
+        ? sql`AND w.project_id = ${request.action.projectId}`
+        : sql``;
+      const links = yield* sql<WorkshopGraphLink>`
+        SELECT DISTINCT w.project_id AS projectId, w.source, w.target
+        FROM workshop_transfers w
+        JOIN projection_projects p ON p.project_id = w.project_id
+        JOIN orchestration_v2_projection_threads s ON s.thread_id = w.source AND s.project_id = w.project_id
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = w.target AND t.project_id = w.project_id
+        WHERE w.status = 'delivered' AND w.target IS NOT NULL ${scope}
+          AND p.archived_at IS NULL AND p.deleted_at IS NULL
+          AND s.archived_at IS NULL AND s.deleted_at IS NULL
+          AND t.archived_at IS NULL AND t.deleted_at IS NULL
+        ORDER BY w.decided_at DESC LIMIT 200`;
+      const pending = yield* sql<WorkshopPendingReview>`
+        SELECT w.id, w.project_id AS projectId, w.source, w.target, w.kind, w.reason, w.created_at AS createdAt
+        FROM workshop_transfers w
+        JOIN projection_projects p ON p.project_id = w.project_id
+        JOIN orchestration_v2_projection_threads s ON s.thread_id = w.source AND s.project_id = w.project_id
+        WHERE w.status = 'pending' ${scope}
+          AND p.archived_at IS NULL AND p.deleted_at IS NULL
+          AND s.archived_at IS NULL AND s.deleted_at IS NULL
+          AND (w.target IS NULL OR EXISTS(
+            SELECT 1 FROM orchestration_v2_projection_threads t
+            WHERE t.thread_id = w.target AND t.project_id = w.project_id
+              AND t.archived_at IS NULL AND t.deleted_at IS NULL
+          ))
+        ORDER BY w.created_at DESC LIMIT 50`;
+      return { records: [], detail: null, messages: [], links, pending } satisfies WorkshopResult;
+    }
+    const { projectId, threadId, action } = request;
     const approval = reviewed;
     if (action.type === "deliver" || action.type === "inspect") reviewed = undefined;
     const live = (id: string) => sql`
@@ -160,7 +190,7 @@ export const make = Effect.gen(function* () {
       WorkshopResult["messages"][number]
     >`SELECT message_id AS id,role,substr(json_extract(payload_json,'$.text'),1,120) AS preview
       FROM orchestration_v2_projection_messages WHERE thread_id=${threadId} AND streaming=0 ORDER BY created_at DESC,message_id DESC LIMIT 100`;
-    return { records, detail, messages } satisfies WorkshopResult;
+    return { records, detail, messages, links: [], pending: [] } satisfies WorkshopResult;
   });
   return (request: WorkshopRequest) =>
     sql

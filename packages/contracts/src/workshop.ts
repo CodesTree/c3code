@@ -23,23 +23,34 @@ const Content = Schema.Union([
 ]);
 export type WorkshopContent = typeof Content.Type;
 
-export const WorkshopRequest = Schema.Struct({
-  projectId: ProjectId,
-  threadId: ThreadId,
-  action: Schema.Union([
-    Schema.Struct({ type: Schema.Literal("list") }),
-    Schema.Struct({
-      type: Schema.Literal("prepare"),
-      id: Id,
-      target: Schema.NullOr(ThreadId),
-      reason: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
-      content: Content,
+const ThreadAction = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("list") }),
+  Schema.Struct({
+    type: Schema.Literal("prepare"),
+    id: Id,
+    target: Schema.NullOr(ThreadId),
+    reason: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+    content: Content,
+  }),
+  Schema.Struct({ type: Schema.Literals(["inspect", "revoke"]), id: Id }),
+  Schema.Struct({ type: Schema.Literal("deliver"), id: Id, review: Id }),
+]);
+
+export const WorkshopRequest = Schema.Union([
+  Schema.Struct({
+    action: Schema.Struct({
+      type: Schema.Literal("overview"),
+      projectId: Schema.NullOr(ProjectId),
     }),
-    Schema.Struct({ type: Schema.Literals(["inspect", "revoke"]), id: Id }),
-    Schema.Struct({ type: Schema.Literal("deliver"), id: Id, review: Id }),
-  ]),
-});
+  }),
+  Schema.Struct({
+    projectId: ProjectId,
+    threadId: ThreadId,
+    action: ThreadAction,
+  }),
+]);
 export type WorkshopRequest = typeof WorkshopRequest.Type;
+export type WorkshopThreadAction = typeof ThreadAction.Type;
 
 const Summary = Schema.Struct({
   id: Id,
@@ -53,6 +64,25 @@ const Summary = Schema.Struct({
   decidedAt: Schema.NullOr(Schema.String),
 });
 export type WorkshopSummary = typeof Summary.Type;
+
+const GraphLink = Schema.Struct({
+  projectId: ProjectId,
+  source: ThreadId,
+  target: ThreadId,
+});
+export type WorkshopGraphLink = typeof GraphLink.Type;
+
+const PendingReview = Schema.Struct({
+  id: Id,
+  projectId: ProjectId,
+  source: ThreadId,
+  target: Schema.NullOr(ThreadId),
+  kind: Schema.Literals(["note", "handoff", "history", "selection", "reply"]),
+  reason: Schema.String,
+  createdAt: Schema.String,
+});
+export type WorkshopPendingReview = typeof PendingReview.Type;
+
 export const WorkshopResult = Schema.Struct({
   records: Schema.Array(Summary),
   detail: Schema.NullOr(
@@ -61,6 +91,8 @@ export const WorkshopResult = Schema.Struct({
   messages: Schema.Array(
     Schema.Struct({ id: MessageId, role: Schema.String, preview: Schema.String }),
   ),
+  links: Schema.Array(GraphLink),
+  pending: Schema.Array(PendingReview),
 });
 export type WorkshopResult = typeof WorkshopResult.Type;
 export class WorkshopError extends Schema.TaggedError<WorkshopError>()("WorkshopError", {

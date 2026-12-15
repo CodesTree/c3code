@@ -1,6 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { MessageId, ProjectId, ThreadId, type WorkshopRequest } from "@t3tools/contracts";
+import {
+  MessageId,
+  ProjectId,
+  ThreadId,
+  type WorkshopRequest,
+  type WorkshopThreadAction,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -25,7 +31,7 @@ it.effect(
         yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json) VALUES(${id},'p','T','codex','default','default','','','{}')`;
       const a = ThreadId.make("a"),
         b = ThreadId.make("b");
-      const request = (action: WorkshopRequest["action"], threadId = a) => ({
+      const request = (action: WorkshopThreadAction, threadId = a): WorkshopRequest => ({
         projectId: ProjectId.make("p"),
         threadId,
         action,
@@ -99,4 +105,88 @@ it.effect(
         Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), NodeCrypto.layer),
       ),
     ),
+);
+
+it.effect("reports live delivered graph links and pending recovery items in overview", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations();
+    for (const pid of ["p1", "p2"])
+      yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at) VALUES(${pid},${pid},'/p','[]','','')`;
+    for (const [tid, pid] of [
+      ["a", "p1"],
+      ["b", "p1"],
+      ["c", "p2"],
+    ] as const)
+      yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json) VALUES(${tid},${pid},'T','codex','default','default','','','{}')`;
+    const p1 = ProjectId.make("p1"),
+      p2 = ProjectId.make("p2"),
+      a = ThreadId.make("a"),
+      b = ThreadId.make("b"),
+      c = ThreadId.make("c");
+    const session = yield* WorkshopTransfers.make;
+    yield* session({
+      projectId: p1,
+      threadId: a,
+      action: {
+        type: "prepare",
+        id: "t-ab",
+        target: b,
+        reason: "forward",
+        content: { kind: "note", text: "hi" },
+      },
+    });
+    yield* session({
+      projectId: p1,
+      threadId: b,
+      action: {
+        type: "prepare",
+        id: "t-ba",
+        target: a,
+        reason: "reverse",
+        content: { kind: "note", text: "back" },
+      },
+    });
+    yield* session({
+      projectId: p2,
+      threadId: c,
+      action: {
+        type: "prepare",
+        id: "t-p2",
+        target: null,
+        reason: "project note",
+        content: { kind: "note", text: "p2" },
+      },
+    });
+
+    const before = yield* session({ action: { type: "overview", projectId: null } });
+    assert.lengthOf(before.links, 0);
+    assert.lengthOf(before.pending, 3);
+
+    const tokenAb = (yield* session({
+      projectId: p1,
+      threadId: a,
+      action: { type: "inspect", id: "t-ab" },
+    })).detail?.review;
+    if (!tokenAb) throw new Error("Expected review token");
+    yield* session({
+      projectId: p1,
+      threadId: a,
+      action: { type: "deliver", id: "t-ab", review: tokenAb },
+    });
+
+    const scoped = yield* session({ action: { type: "overview", projectId: p1 } });
+    assert.deepEqual(scoped.links, [{ projectId: p1, source: a, target: b }]);
+    assert.deepEqual(
+      scoped.pending.map((item) => item.id),
+      ["t-ba"],
+    );
+
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at='2026-01-01T00:00:00Z' WHERE thread_id='b'`;
+    const afterArchive = yield* session({ action: { type: "overview", projectId: p1 } });
+    assert.isEmpty(afterArchive.links);
+    assert.isEmpty(afterArchive.pending);
+  }).pipe(
+    Effect.provide(Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), NodeCrypto.layer)),
+  ),
 );
