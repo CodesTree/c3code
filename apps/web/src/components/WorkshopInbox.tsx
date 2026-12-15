@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Checkbox } from "./ui/checkbox";
 import type {
   MessageId,
+  TurnItemId,
   WorkshopContent,
   WorkshopResult,
   WorkshopThreadAction,
@@ -63,6 +64,7 @@ export function WorkshopInbox({
     if (action.type === "prepare" || action.type === "inspect") setCompose(false);
     if (action.type === "prepare") {
       setSelected([]);
+      setSelectedArtifacts([]);
       setFields({ decisions: "", constraints: "", findings: "", references: "" });
       setText("");
       setReason("");
@@ -73,10 +75,17 @@ export function WorkshopInbox({
     handoff: gt`Structured handoff`,
     history: gt`Conversation text`,
     selection: gt`Selected messages`,
+    artifacts: gt`Tool outputs & diffs`,
     reply: gt`Next reply`,
+  };
+  const provenanceLabels = {
+    original: gt`Original tool artifact`,
+    reconstructed: gt`Reconstructed conversation`,
+    summary: gt`Authored summary`,
   };
   const [mode, setMode] = useState<keyof typeof modes>("note");
   const [selected, setSelected] = useState<readonly MessageId[]>([]);
+  const [selectedArtifacts, setSelectedArtifacts] = useState<readonly TurnItemId[]>([]);
   const [fields, setFields] = useState({
     decisions: "",
     constraints: "",
@@ -116,19 +125,23 @@ export function WorkshopInbox({
       ? { kind: "handoff", objective: text.trim(), ...fields }
       : mode === "selection"
         ? { kind: "selection", messages: selected }
-        : mode === "history"
-          ? { kind: "history" }
-          : mode === "note"
-            ? { kind: "note", text: text.trim() }
-            : null;
+        : mode === "artifacts"
+          ? { kind: "artifacts", items: selectedArtifacts }
+          : mode === "history"
+            ? { kind: "history" }
+            : mode === "note"
+              ? { kind: "note", text: text.trim() }
+              : null;
   const ready =
     mode === "reply"
       ? !!receiver && !watch
       : mode === "selection"
         ? selected.length > 0
-        : mode === "history"
-          ? true
-          : !!text.trim();
+        : mode === "artifacts"
+          ? selectedArtifacts.length > 0
+          : mode === "history"
+            ? true
+            : !!text.trim();
   if (!allowed) return null;
   const states = { pending: gt`Pending review`, delivered: gt`Delivered`, revoked: gt`Revoked` };
   const detail = data?.detail;
@@ -259,6 +272,29 @@ export function WorkshopInbox({
                   ))}
                 </div>
               )}
+              {mode === "artifacts" && (
+                <div className="max-h-36 space-y-2 overflow-auto">
+                  {data.artifacts.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">{gt`No completed tool outputs yet.`}</p>
+                  ) : (
+                    data.artifacts.map((item) => (
+                      <label className="flex gap-2 wrap-anywhere" key={item.id}>
+                        <Checkbox
+                          checked={selectedArtifacts.includes(item.id)}
+                          onCheckedChange={(checked) =>
+                            setSelectedArtifacts(
+                              checked
+                                ? [...selectedArtifacts, item.id]
+                                : selectedArtifacts.filter((id) => id !== item.id),
+                            )
+                          }
+                        />
+                        {item.type} · {item.title}
+                      </label>
+                    ))
+                  )}
+                </div>
+              )}
               {mode === "history" && (
                 <p>{gt`Reconstructed from available messages. Attachments are references only.`}</p>
               )}
@@ -299,7 +335,7 @@ export function WorkshopInbox({
                 {title(row.source)} → {title(row.target)}
               </p>
               <p className="text-xs text-muted-foreground">
-                {row.kind === "artifacts" ? row.kind : modes[row.kind]} · {states[row.status]} ·{" "}
+                {modes[row.kind]} · {states[row.status]} ·{" "}
                 {new Date(row.decidedAt ?? row.createdAt).toLocaleString()}
               </p>
               {row.status !== "revoked" && (
@@ -322,12 +358,18 @@ export function WorkshopInbox({
               )}
               {detail?.id === row.id && (
                 <>
+                  <p className="text-xs text-muted-foreground">
+                    {provenanceLabels[detail.provenance]} · {gt`Estimated tokens`} ≈{" "}
+                    {Math.ceil(detail.payload.length / 4)}
+                  </p>
+                  {detail.sourceExpired && (
+                    <p role="status" className="text-xs text-warning">
+                      {gt`Original source records are no longer available; showing captured snapshot.`}
+                    </p>
+                  )}
                   <pre className="max-h-56 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap">
                     {detail.payload}
                   </pre>
-                  <p className="text-xs">
-                    {gt`Estimated tokens`} ≈ {Math.ceil(detail.payload.length / 4)}
-                  </p>
                   {detail.review && (
                     <Button
                       size="sm"

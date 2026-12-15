@@ -23689,5 +23689,11 @@
   "ae5363b79077fcdd": "Lignée",
   "1a7607803e04e69e": "Transfert de contexte",
   "ca207832aaf6193b": "Vérifications de contexte en attente",
-  "80eea8bf570080ab": "Vérifier"
+  "80eea8bf570080ab": "Vérifier",
+  "d6873b5d40e9b937": "Sorties d'outils et diffs",
+  "6c83fc4a4b862650": "Artefact d'outil original",
+  "42cf7e8be1522bfd": "Conversation reconstruite",
+  "b5b997a3d4a241aa": "Résumé rédigé",
+  "a5c50e5fdeb0bbdb": "Aucune sortie d'outil terminée pour le moment.",
+  "86328fbf21d5404d": "Les données sources originales ne sont plus disponibles ; affichage de l'instantané capturé."
 }

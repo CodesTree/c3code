@@ -23590,5 +23590,11 @@
   "ae5363b79077fcdd": "Linhagem",
   "1a7607803e04e69e": "Transferência de contexto",
   "ca207832aaf6193b": "Revisões de contexto pendentes",
-  "80eea8bf570080ab": "Revisar"
+  "80eea8bf570080ab": "Revisar",
+  "d6873b5d40e9b937": "Saídas de ferramentas e diffs",
+  "6c83fc4a4b862650": "Artefato original de ferramenta",
+  "42cf7e8be1522bfd": "Conversa reconstruída",
+  "b5b997a3d4a241aa": "Resumo redigido",
+  "a5c50e5fdeb0bbdb": "Nenhuma saída de ferramenta concluída ainda.",
+  "86328fbf21d5404d": "Os registros originais não estão mais disponíveis; exibindo o snapshot capturado."
 }

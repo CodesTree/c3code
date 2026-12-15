@@ -23277,5 +23277,11 @@
   "ae5363b79077fcdd": "Lineage",
   "1a7607803e04e69e": "Context transfer",
   "ca207832aaf6193b": "Pending context reviews",
-  "80eea8bf570080ab": "Review"
+  "80eea8bf570080ab": "Review",
+  "d6873b5d40e9b937": "Tool outputs & diffs",
+  "6c83fc4a4b862650": "Original tool artifact",
+  "42cf7e8be1522bfd": "Reconstructed conversation",
+  "b5b997a3d4a241aa": "Authored summary",
+  "a5c50e5fdeb0bbdb": "No completed tool outputs yet.",
+  "86328fbf21d5404d": "Original source records are no longer available; showing captured snapshot."
 }
