@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ThreadId, type WorkshopRequest } from "@t3tools/contracts";
+import { MessageId, ProjectId, ThreadId, type WorkshopRequest } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -43,11 +43,41 @@ it.effect(
       assert.isEmpty((yield* next(request({ type: "list" }, b))).records);
       const review = (yield* next(inspect)).detail?.review;
       if (!review) throw new Error("Expected fresh review");
+      const message = MessageId.make("reply");
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES('reply','a','assistant',0,'1','2','{"text":"original"}'),('other','b','user',0,'1','2','{"text":"secret"}')`;
+      const prepare = {
+        type: "prepare",
+        id: "event",
+        target: b,
+        reason: "follow up",
+        content: { kind: "reply", message },
+      } as const;
+      yield* next(request(prepare));
+      assert.isTrue(yield* Effect.isFailure(next(request({ ...prepare, id: "duplicate" }))));
+      assert.isTrue(
+        yield* Effect.isFailure(
+          next(
+            request({
+              ...prepare,
+              id: "foreign",
+              content: { kind: "selection", messages: [MessageId.make("other")] },
+            }),
+          ),
+        ),
+      );
+      yield* next(request({ ...prepare, id: "history", content: { kind: "history" } }));
+      yield* sql`DELETE FROM orchestration_v2_projection_messages`;
+      const history = (yield* next(request({ type: "inspect", id: "history" }))).detail?.payload;
+      assert.include(history, "original");
+      assert.notInclude(history, "secret");
       const confirm = request({ type: "deliver", id, review });
       yield* sql`UPDATE orchestration_v2_projection_threads SET project_id='q' WHERE thread_id='b'`;
       assert.isTrue(yield* Effect.isFailure(next(confirm)));
       yield* sql`UPDATE orchestration_v2_projection_threads SET project_id='p' WHERE thread_id='b'`;
-      yield* next(confirm);
+      const fresh = (yield* next(inspect)).detail?.review;
+      if (!fresh) throw new Error("Expected another review");
+      yield* next(request({ type: "deliver", id, review: fresh }));
       assert.isTrue(yield* Effect.isFailure(next(confirm)));
       assert.include((yield* next(request({ type: "inspect", id }, b))).detail?.payload, "private");
       yield* next(request({ type: "revoke", id }));

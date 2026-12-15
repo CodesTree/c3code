@@ -1,6 +1,7 @@
 import {
   WorkshopError,
   type WorkshopRequest,
+  type WorkshopContent,
   type WorkshopResult,
   type WorkshopSummary,
 } from "@t3tools/contracts";
@@ -14,6 +15,45 @@ const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 const isWorkshopError = Schema.is(WorkshopError);
 const unavailable = new WorkshopError({ reason: "unavailable" });
 const stale = new WorkshopError({ reason: "stale" });
+
+const snapshot = Effect.fn("WorkshopTransfers.snapshot")(function* (
+  threadId: string,
+  content: WorkshopContent,
+) {
+  if (content.kind === "note" || content.kind === "handoff") return yield* encodePayload(content);
+  const sql = yield* SqlClient.SqlClient;
+  const ids =
+    content.kind === "history"
+      ? null
+      : content.kind === "reply"
+        ? [content.message]
+        : content.messages;
+  const filter = ids ? sql`AND message_id IN ${sql.in(ids)}` : sql``;
+  const [size] = yield* sql<{
+    bytes: number;
+  }>`SELECT sum(length(CAST(payload_json AS BLOB))) AS bytes FROM
+    (SELECT payload_json FROM orchestration_v2_projection_messages WHERE thread_id=${threadId} AND streaming=0 ${filter} LIMIT 501)`;
+  if (size && size.bytes > 262144) return yield* new WorkshopError({ reason: "tooLarge" });
+  const rows = yield* sql<{
+    id: string;
+    role: string;
+    version: string;
+    text: string;
+    attachments: string | null;
+  }>`
+    SELECT message_id AS id,role,updated_at AS version,json_extract(payload_json,'$.text') AS text,
+      json_extract(payload_json,'$.attachments') AS attachments
+    FROM orchestration_v2_projection_messages WHERE thread_id=${threadId} AND streaming=0 ${filter}
+    ORDER BY created_at,message_id LIMIT 501`;
+  if (
+    !rows.length ||
+    (ids && rows.length !== ids.length) ||
+    (content.kind === "reply" && rows[0]?.role !== "assistant")
+  )
+    return yield* unavailable;
+  if (rows.length > 500) return yield* new WorkshopError({ reason: "tooLarge" });
+  return yield* encodePayload({ kind: content.kind, messages: rows });
+});
 
 // Construct once per authenticated socket. Disconnecting invalidates even an unspent review.
 export const make = Effect.gen(function* () {
@@ -39,11 +79,11 @@ export const make = Effect.gen(function* () {
         (action.target !== null && !(yield* live(action.target)).length)
       )
         return yield* unavailable;
-      if (action.content.kind !== "note" && action.content.kind !== "handoff")
-        return yield* unavailable;
-      const payload = yield* encodePayload(action.content);
-      yield* sql`INSERT INTO workshop_transfers(id,project_id,source,target,reason,kind,payload,created_at)
-        VALUES(${action.id},${projectId},${threadId},${action.target},${action.reason},${action.content.kind},${payload},${now})`;
+      const payload = yield* snapshot(threadId, action.content);
+      const eventId = action.content.kind === "reply" ? action.content.message : null;
+      if (eventId && !action.target) return yield* unavailable;
+      yield* sql`INSERT INTO workshop_transfers(id,project_id,source,target,reason,kind,event_id,payload,created_at)
+        VALUES(${action.id},${projectId},${threadId},${action.target},${action.reason},${action.content.kind},${eventId},${payload},${now})`;
     } else if (action.type !== "list") {
       const [row] = yield* sql<
         Pick<WorkshopSummary, "status" | "source" | "target"> & { payload: string }
@@ -82,7 +122,11 @@ export const make = Effect.gen(function* () {
       FROM workshop_transfers WHERE project_id=${projectId}
       AND (source=${threadId} OR (status='delivered' AND (target=${threadId} OR target IS NULL)))
       ORDER BY status='pending' DESC, created_at DESC LIMIT 100`;
-    return { records, detail, messages: [] } satisfies WorkshopResult;
+    const messages = yield* sql<
+      WorkshopResult["messages"][number]
+    >`SELECT message_id AS id,role,substr(json_extract(payload_json,'$.text'),1,120) AS preview
+      FROM orchestration_v2_projection_messages WHERE thread_id=${threadId} AND streaming=0 ORDER BY created_at DESC,message_id DESC LIMIT 100`;
+    return { records, detail, messages } satisfies WorkshopResult;
   });
   return (request: WorkshopRequest) =>
     sql
