@@ -9,7 +9,7 @@ import { useConnectedEnvironmentIds } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { GraphCanvas } from "./GraphCanvas";
-import { graphKey, graphNodes } from "./sessionGraph";
+import { graphKey, graphNodes, whiteboardCanvasStyle } from "./sessionGraph";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "./ui/select";
@@ -121,10 +121,12 @@ export default function SessionGraphPage() {
           {visible.length ? (
             <GraphCanvas nodes={visible} selected={selected} onSelect={setSelected} />
           ) : (
-            <p
-              role="status"
-              className="m-auto text-sm text-muted-foreground"
-            >{gt`No threads found`}</p>
+            <div
+              className="flex min-h-0 flex-1 items-center justify-center bg-background"
+              style={whiteboardCanvasStyle()}
+            >
+              <p role="status" className="text-sm text-muted-foreground">{gt`No threads found`}</p>
+            </div>
           )}
         </div>
         {active && ref && (

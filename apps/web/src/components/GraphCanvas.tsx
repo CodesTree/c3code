@@ -2,7 +2,7 @@ import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-st
 import { useGT } from "gt-react";
 import { useRef, useState } from "react";
 
-import { graphEdges, type graphNodes } from "./sessionGraph";
+import { graphEdges, whiteboardCanvasStyle, type graphNodes } from "./sessionGraph";
 import { Button } from "./ui/button";
 
 export function GraphCanvas({
@@ -17,6 +17,7 @@ export function GraphCanvas({
   const gt = useGT();
   const [list, setList] = useState(false);
   const [zoom, setZoom] = useState(100);
+  const [panning, setPanning] = useState(false);
   const [layout, setLayout] = useState(new Map<string, { x: number; y: number }>());
   const [previous, setPrevious] = useState<typeof layout | null>(null);
   const pan = useRef<{ x: number; y: number } | null>(null);
@@ -52,7 +53,7 @@ export function GraphCanvas({
   const height = Math.max(...Array.from(points.values(), (p) => p.y)) + 128;
   return (
     <>
-      <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1">
+      <div className="flex flex-wrap items-center gap-1 border-b bg-background/80 px-2 py-1">
         <Button size="sm" variant="ghost" onClick={() => setList(!list)}>
           {list ? gt`Session graph` : gt`List`}
         </Button>
@@ -69,7 +70,7 @@ export function GraphCanvas({
               −
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setZoom(100)}>
-              {zoom}%
+              <span className="tabular-nums">{zoom}%</span>
             </Button>
             <Button
               size="sm"
@@ -102,7 +103,8 @@ export function GraphCanvas({
         )}
       </div>
       <div
-        className="min-h-0 flex-1 overflow-auto overscroll-contain bg-muted/20"
+        className={`min-h-0 flex-1 overflow-auto overscroll-contain ${list ? "bg-muted/20" : panning ? "bg-background cursor-grabbing" : "bg-background cursor-grab"}`}
+        style={list ? undefined : whiteboardCanvasStyle(zoom)}
         onPointerDown={(event) => {
           if (
             list ||
@@ -113,6 +115,7 @@ export function GraphCanvas({
             return;
           const area = event.currentTarget;
           pan.current = { x: area.scrollLeft + event.clientX, y: area.scrollTop + event.clientY };
+          setPanning(true);
           area.setPointerCapture(event.pointerId);
         }}
         onPointerMove={(event) => {
@@ -124,6 +127,7 @@ export function GraphCanvas({
         }}
         onLostPointerCapture={() => {
           pan.current = null;
+          setPanning(false);
         }}
       >
         <div
@@ -165,7 +169,7 @@ export function GraphCanvas({
                 type="button"
                 key={key}
                 aria-pressed={key === selected}
-                className={`flex cursor-pointer flex-col justify-center gap-1 select-none rounded-xl border bg-background px-3 text-start shadow-xs hover:border-primary focus-visible:ring-2 focus-visible:ring-inset aria-pressed:border-primary ${list ? "py-2" : "absolute h-24 w-56"}`}
+                className={`flex cursor-pointer flex-col justify-center gap-1 select-none rounded-xl border border-border/80 bg-card/95 px-3 text-start shadow-sm transition-[border-color,background-color,box-shadow] hover:border-primary/70 hover:bg-card focus-visible:ring-2 focus-visible:ring-inset aria-pressed:border-primary aria-pressed:bg-accent/50 aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-primary/40 ${list ? "py-2" : "absolute h-24 w-56"}`}
                 style={!list && point ? { left: point.x, top: point.y } : undefined}
                 onKeyDown={(event) => {
                   if (list || !point || !event.shiftKey || !event.key.startsWith("Arrow")) return;
@@ -219,7 +223,18 @@ export function GraphCanvas({
                 </span>
                 <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <span
-                    className={`size-2 rounded-full ${status === "working" ? "bg-primary" : status === "failed" ? "bg-destructive" : "bg-muted-foreground/50"}`}
+                    className={`size-2 rounded-full ${
+                      status === "working" || status === "preparing"
+                        ? "bg-primary"
+                        : status === "approval" ||
+                            status === "input" ||
+                            status === "action" ||
+                            status === "request"
+                          ? "bg-warning"
+                          : status === "failed" || status === "limited"
+                            ? "bg-destructive"
+                            : "bg-muted-foreground/50"
+                    }`}
                   />
                   {labels[status]}
                 </span>

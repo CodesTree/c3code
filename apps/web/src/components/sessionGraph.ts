@@ -32,6 +32,16 @@ export function graphNodes(
   return nodes;
 }
 
+export function whiteboardCanvasStyle(zoom = 100) {
+  const spacing = (24 * zoom) / 100;
+  const radius = Math.max(0.85, (1.25 * zoom) / 100);
+  return {
+    backgroundAttachment: "local",
+    backgroundImage: `radial-gradient(circle, color-mix(in srgb, var(--foreground) 20%, transparent) ${radius}px, transparent ${radius + 0.35}px)`,
+    backgroundSize: `${spacing}px ${spacing}px`,
+  } as const;
+}
+
 export function graphEdges(nodes: ReturnType<typeof graphNodes>) {
   const byKey = new Map(nodes.map((node) => [node.key, node]));
   return nodes.flatMap((node) => {
