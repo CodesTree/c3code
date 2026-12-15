@@ -7,10 +7,12 @@ import { Button } from "./ui/button";
 
 export function GraphCanvas({
   nodes,
+  transfers,
   selected,
   onSelect,
 }: {
   nodes: ReturnType<typeof graphNodes>;
+  transfers: readonly { from: string; to: string }[];
   selected: string | null;
   onSelect: (key: string) => void;
 }) {
@@ -48,7 +50,10 @@ export function GraphCanvas({
       layout.get(key) ?? { x: 24 + (i % 3) * 280, y: 32 + Math.floor(i / 3) * 144 },
     ]),
   );
-  const edges = graphEdges(nodes);
+  const edges = [
+    ...graphEdges(nodes).map((edge) => ({ ...edge, context: false })),
+    ...transfers.map((edge) => ({ ...edge, context: true })),
+  ];
   const width = Math.max(...Array.from(points.values(), (p) => p.x)) + 248;
   const height = Math.max(...Array.from(points.values(), (p) => p.y)) + 128;
   return (
@@ -141,7 +146,7 @@ export function GraphCanvas({
               height={height}
               className="pointer-events-none absolute text-muted-foreground"
             >
-              {edges.map(({ from, to }) => {
+              {edges.map(({ from, to, context }) => {
                 const a = points.get(from);
                 const b = points.get(to);
                 if (!a || !b) return null;
@@ -151,7 +156,9 @@ export function GraphCanvas({
                     : `M${a.x + 224} ${a.y + 48} h12 V${b.y - 16} H${b.x + 112}`;
                 return (
                   <path
-                    key={to}
+                    key={JSON.stringify([context, from, to])}
+                    className={context ? "text-primary" : undefined}
+                    strokeDasharray={context ? "5 3" : undefined}
                     d={`${route} V${b.y} m-5 -6 l5 6 5 -6`}
                     fill="none"
                     stroke="currentColor"

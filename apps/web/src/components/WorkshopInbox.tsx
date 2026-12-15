@@ -20,9 +20,11 @@ import { Select, SelectTrigger, SelectPopup, SelectItem, SelectValue } from "./u
 export function WorkshopInbox({
   thread,
   threads,
+  onRecords,
 }: {
   thread: ThreadShell;
   threads: readonly ThreadShell[];
+  onRecords: (records: WorkshopResult["records"]) => void;
 }) {
   const gt = useGT();
   const { environmentId, projectId, id: threadId } = thread;
@@ -51,10 +53,12 @@ export function WorkshopInbox({
     if (action.type === "prepare" && action.content.kind === "reply") setWatch(null);
     setBusy(false);
     if (result._tag === "Failure") {
+      onRecords([]);
       setData(null);
       setFailed(true);
       return;
     }
+    onRecords(result.value.records);
     setData(result.value);
     if (action.type === "prepare" || action.type === "inspect") setCompose(false);
     if (action.type === "prepare") {
@@ -137,8 +141,10 @@ export function WorkshopInbox({
           disabled={busy}
           onClick={() => {
             setWatch(null);
-            if (data) setData(null);
-            else void run({ type: "list" });
+            if (data) {
+              onRecords([]);
+              setData(null);
+            } else void run({ type: "list" });
           }}
           aria-expanded={!!data}
         >{gt`Context inbox`}</Button>

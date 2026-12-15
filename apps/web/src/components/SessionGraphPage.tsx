@@ -35,6 +35,10 @@ export default function SessionGraphPage() {
   const [scope, setScope] = useState("");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  const [transfers, setTransfers] = useState<{
+    key: string;
+    links: { from: string; to: string }[];
+  } | null>(null);
   const [page, setPage] = useState(0);
   const threads = useVisibleThreadShells();
   const inbox = useClientSettings((settings) => settings.workshopInboxEnabled);
@@ -43,6 +47,7 @@ export default function SessionGraphPage() {
   const current = Math.min(page, last);
   const visible = nodes.slice(current * pageSize, (current + 1) * pageSize);
   const active = visible.find((node) => node.key === selected);
+  if (transfers && (!inbox || active?.key !== transfers.key)) setTransfers(null);
   if (selected !== null && !active) setSelected(null);
   const ref = active && scopeThreadRef(active.thread.environmentId, active.thread.id);
   return (
@@ -123,7 +128,12 @@ export default function SessionGraphPage() {
             )}
           </div>
           {visible.length ? (
-            <GraphCanvas nodes={visible} selected={selected} onSelect={setSelected} />
+            <GraphCanvas
+              transfers={transfers?.links ?? []}
+              nodes={visible}
+              selected={selected}
+              onSelect={setSelected}
+            />
           ) : (
             <div
               className="flex min-h-0 flex-1 items-center justify-center bg-background"
@@ -158,6 +168,16 @@ export default function SessionGraphPage() {
                 key={JSON.stringify([active.key, active.projectKey])}
                 thread={active.thread}
                 threads={threads}
+                onRecords={(records) => {
+                  const links = new Map<string, { from: string; to: string }>();
+                  for (const row of records) {
+                    if (!row.target || row.status !== "delivered") continue;
+                    const from = graphKey(active.thread.environmentId, row.source);
+                    const to = graphKey(active.thread.environmentId, row.target);
+                    links.set(JSON.stringify([from, to]), { from, to });
+                  }
+                  setTransfers({ key: active.key, links: [...links.values()] });
+                }}
               />
             )}
             <WorkflowThreadPane
