@@ -1,5 +1,6 @@
 import {
   WorkshopError,
+  type WorkshopGlobalKnowledgeSummary,
   type WorkshopGraphLink,
   type WorkshopPendingReview,
   type WorkshopProvenance,
@@ -166,43 +167,126 @@ export const make = Effect.gen(function* () {
       }
     | undefined;
 
+  let reviewedGlobal:
+    | {
+        id: string;
+        token: string;
+        title: string;
+        category: WorkshopGlobalKnowledgeSummary["category"];
+        content: string;
+      }
+    | undefined;
+
   const transact = Effect.fn("WorkshopTransfers.transact")(function* (request: WorkshopRequest) {
     if (!("threadId" in request)) {
-      const scope = request.action.projectId
-        ? sql`AND w.project_id = ${request.action.projectId}`
-        : sql``;
-      const links = yield* sql<WorkshopGraphLink>`
-        SELECT DISTINCT w.project_id AS projectId, w.source, w.target
-        FROM workshop_transfers w
-        JOIN projection_projects p ON p.project_id = w.project_id
-        JOIN orchestration_v2_projection_threads s ON s.thread_id = w.source AND s.project_id = w.project_id
-        JOIN orchestration_v2_projection_threads t ON t.thread_id = w.target AND t.project_id = w.project_id
-        WHERE w.status = 'delivered' AND w.target IS NOT NULL ${scope}
-          AND p.archived_at IS NULL AND p.deleted_at IS NULL
-          AND s.archived_at IS NULL AND s.deleted_at IS NULL
-          AND t.archived_at IS NULL AND t.deleted_at IS NULL
-        ORDER BY w.decided_at DESC LIMIT 200`;
-      const pending = yield* sql<WorkshopPendingReview>`
-        SELECT w.id, w.project_id AS projectId, w.source, w.target, w.kind, w.reason, w.created_at AS createdAt
-        FROM workshop_transfers w
-        JOIN projection_projects p ON p.project_id = w.project_id
-        JOIN orchestration_v2_projection_threads s ON s.thread_id = w.source AND s.project_id = w.project_id
-        WHERE w.status = 'pending' ${scope}
-          AND p.archived_at IS NULL AND p.deleted_at IS NULL
-          AND s.archived_at IS NULL AND s.deleted_at IS NULL
-          AND (w.target IS NULL OR EXISTS(
-            SELECT 1 FROM orchestration_v2_projection_threads t
-            WHERE t.thread_id = w.target AND t.project_id = w.project_id
-              AND t.archived_at IS NULL AND t.deleted_at IS NULL
-          ))
-        ORDER BY w.created_at DESC LIMIT 50`;
+      if (request.action.type === "overview") {
+        const scope = request.action.projectId
+          ? sql`AND w.project_id = ${request.action.projectId}`
+          : sql``;
+        const links = yield* sql<WorkshopGraphLink>`
+          SELECT DISTINCT w.project_id AS projectId, w.source, w.target
+          FROM workshop_transfers w
+          JOIN projection_projects p ON p.project_id = w.project_id
+          JOIN orchestration_v2_projection_threads s ON s.thread_id = w.source AND s.project_id = w.project_id
+          JOIN orchestration_v2_projection_threads t ON t.thread_id = w.target AND t.project_id = w.project_id
+          WHERE w.status = 'delivered' AND w.target IS NOT NULL ${scope}
+            AND p.archived_at IS NULL AND p.deleted_at IS NULL
+            AND s.archived_at IS NULL AND s.deleted_at IS NULL
+            AND t.archived_at IS NULL AND t.deleted_at IS NULL
+          ORDER BY w.decided_at DESC LIMIT 200`;
+        const pending = yield* sql<WorkshopPendingReview>`
+          SELECT w.id, w.project_id AS projectId, w.source, w.target, w.kind, w.reason, w.created_at AS createdAt
+          FROM workshop_transfers w
+          JOIN projection_projects p ON p.project_id = w.project_id
+          JOIN orchestration_v2_projection_threads s ON s.thread_id = w.source AND s.project_id = w.project_id
+          WHERE w.status = 'pending' ${scope}
+            AND p.archived_at IS NULL AND p.deleted_at IS NULL
+            AND s.archived_at IS NULL AND s.deleted_at IS NULL
+            AND (w.target IS NULL OR EXISTS(
+              SELECT 1 FROM orchestration_v2_projection_threads t
+              WHERE t.thread_id = w.target AND t.project_id = w.project_id
+                AND t.archived_at IS NULL AND t.deleted_at IS NULL
+            ))
+          ORDER BY w.created_at DESC LIMIT 50`;
+        return {
+          records: [],
+          detail: null,
+          messages: [],
+          artifacts: [],
+          links,
+          pending,
+          globalKnowledge: [],
+        } satisfies WorkshopResult;
+      }
+
+      const globalApproval = reviewedGlobal;
+      if (request.action.type === "globalApprove" || request.action.type === "globalInspect") {
+        reviewedGlobal = undefined;
+      }
+      const now = DateTime.formatIso(yield* DateTime.now);
+      let detail: WorkshopResult["detail"] = null;
+      if (request.action.type === "globalPrepare") {
+        yield* sql`INSERT INTO workshop_global_knowledge(id,title,category,content,created_at)
+          VALUES(${request.action.id},${request.action.title},${request.action.category},${request.action.content},${now})`;
+      } else if (request.action.type !== "globalList") {
+        const [row] = yield* sql<
+          Pick<WorkshopGlobalKnowledgeSummary, "title" | "category" | "status"> & {
+            content: string;
+          }
+        >`SELECT title,category,status,content FROM workshop_global_knowledge WHERE id=${request.action.id}`;
+        if (!row || row.status === "revoked") return yield* unavailable;
+        if (request.action.type === "globalRevoke") {
+          yield* sql`UPDATE workshop_global_knowledge SET status='revoked',decided_at=${now} WHERE id=${request.action.id}`;
+        } else if (request.action.type === "globalApprove") {
+          if (
+            row.status !== "pending" ||
+            globalApproval?.id !== request.action.id ||
+            globalApproval.title !== row.title ||
+            globalApproval.category !== row.category ||
+            globalApproval.content !== row.content ||
+            request.action.review !== globalApproval.token
+          )
+            return yield* stale;
+          yield* sql`UPDATE workshop_global_knowledge SET status='approved',decided_at=${now} WHERE id=${request.action.id} AND status='pending'`;
+        } else {
+          const review = row.status === "pending" ? yield* random.uuidV4() : null;
+          if (review) {
+            reviewedGlobal = {
+              id: request.action.id,
+              token: review,
+              title: row.title,
+              category: row.category,
+              content: row.content,
+            };
+          }
+          const payload = yield* encodePayload({
+            scope: "global",
+            category: row.category,
+            title: row.title,
+            content: row.content,
+            provenance: "summary",
+          });
+          detail = {
+            id: request.action.id,
+            payload,
+            review,
+            provenance: "summary",
+            sourceExpired: false,
+          };
+        }
+      }
+      const globalKnowledge = yield* sql<WorkshopGlobalKnowledgeSummary>`
+        SELECT id,title,category,status,created_at AS createdAt,decided_at AS decidedAt
+        FROM workshop_global_knowledge
+        ORDER BY status='pending' DESC, created_at DESC LIMIT 100`;
       return {
         records: [],
-        detail: null,
+        detail,
         messages: [],
         artifacts: [],
-        links,
-        pending,
+        links: [],
+        pending: [],
+        globalKnowledge,
       } satisfies WorkshopResult;
     }
     const { projectId, threadId, action } = request;
@@ -305,6 +389,7 @@ export const make = Effect.gen(function* () {
       artifacts,
       links: [],
       pending: [],
+      globalKnowledge: [],
     } satisfies WorkshopResult;
   });
   return (request: WorkshopRequest) =>

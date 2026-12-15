@@ -285,3 +285,46 @@ it.effect("snapshots completed tool artifacts with provenance and reports expire
     Effect.provide(Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), NodeCrypto.layer)),
   ),
 );
+
+it.effect("requires fresh review to approve global knowledge and supports revocation", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const first = yield* WorkshopTransfers.make;
+    yield* first({
+      action: {
+        type: "globalPrepare",
+        id: "gk-1",
+        title: "Verify before claim",
+        category: "policy",
+        content: "Always run deterministic checks before marking a milestone complete.",
+      },
+    });
+    const token = (yield* first({ action: { type: "globalInspect", id: "gk-1" } })).detail?.review;
+    if (!token) throw new Error("Expected global review token");
+
+    const next = yield* WorkshopTransfers.make;
+    assert.isTrue(
+      yield* Effect.isFailure(
+        next({ action: { type: "globalApprove", id: "gk-1", review: token } }),
+      ),
+    );
+    const fresh = (yield* next({ action: { type: "globalInspect", id: "gk-1" } })).detail?.review;
+    if (!fresh) throw new Error("Expected fresh global review token");
+
+    const approved = yield* next({
+      action: { type: "globalApprove", id: "gk-1", review: fresh },
+    });
+    assert.equal(approved.globalKnowledge[0]?.status, "approved");
+    assert.isTrue(
+      yield* Effect.isFailure(
+        next({ action: { type: "globalApprove", id: "gk-1", review: fresh } }),
+      ),
+    );
+
+    const revoked = yield* next({ action: { type: "globalRevoke", id: "gk-1" } });
+    assert.equal(revoked.globalKnowledge[0]?.status, "revoked");
+    assert.isTrue(yield* Effect.isFailure(next({ action: { type: "globalInspect", id: "gk-1" } })));
+  }).pipe(
+    Effect.provide(Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), NodeCrypto.layer)),
+  ),
+);

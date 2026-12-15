@@ -20,6 +20,8 @@ const TransferKind = Schema.Literals([
 ]);
 export const WorkshopProvenance = Schema.Literals(["original", "reconstructed", "summary"]);
 export type WorkshopProvenance = typeof WorkshopProvenance.Type;
+export const WorkshopKnowledgeCategory = Schema.Literals(["skill", "policy", "profile", "lesson"]);
+export type WorkshopKnowledgeCategory = typeof WorkshopKnowledgeCategory.Type;
 const Content = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("note"), text: Note }),
   Schema.Struct({
@@ -56,12 +58,28 @@ const ThreadAction = Schema.Union([
   Schema.Struct({ type: Schema.Literal("deliver"), id: Id, review: Id }),
 ]);
 
+const GlobalAction = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("globalList") }),
+  Schema.Struct({
+    type: Schema.Literal("globalPrepare"),
+    id: Id,
+    title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+    category: WorkshopKnowledgeCategory,
+    content: Note,
+  }),
+  Schema.Struct({ type: Schema.Literals(["globalInspect", "globalRevoke"]), id: Id }),
+  Schema.Struct({ type: Schema.Literal("globalApprove"), id: Id, review: Id }),
+]);
+
 export const WorkshopRequest = Schema.Union([
   Schema.Struct({
     action: Schema.Struct({
       type: Schema.Literal("overview"),
       projectId: Schema.NullOr(ProjectId),
     }),
+  }),
+  Schema.Struct({
+    action: GlobalAction,
   }),
   Schema.Struct({
     projectId: ProjectId,
@@ -71,6 +89,7 @@ export const WorkshopRequest = Schema.Union([
 ]);
 export type WorkshopRequest = typeof WorkshopRequest.Type;
 export type WorkshopThreadAction = typeof ThreadAction.Type;
+export type WorkshopGlobalAction = typeof GlobalAction.Type;
 
 const Summary = Schema.Struct({
   id: Id,
@@ -103,6 +122,16 @@ const PendingReview = Schema.Struct({
 });
 export type WorkshopPendingReview = typeof PendingReview.Type;
 
+const GlobalKnowledgeSummary = Schema.Struct({
+  id: Id,
+  title: Schema.String,
+  category: WorkshopKnowledgeCategory,
+  status: Schema.Literals(["pending", "approved", "revoked"]),
+  createdAt: Schema.String,
+  decidedAt: Schema.NullOr(Schema.String),
+});
+export type WorkshopGlobalKnowledgeSummary = typeof GlobalKnowledgeSummary.Type;
+
 export const WorkshopResult = Schema.Struct({
   records: Schema.Array(Summary),
   detail: Schema.NullOr(
@@ -127,6 +156,7 @@ export const WorkshopResult = Schema.Struct({
   ),
   links: Schema.Array(GraphLink),
   pending: Schema.Array(PendingReview),
+  globalKnowledge: Schema.Array(GlobalKnowledgeSummary),
 });
 export type WorkshopResult = typeof WorkshopResult.Type;
 export class WorkshopError extends Schema.TaggedError<WorkshopError>()("WorkshopError", {
