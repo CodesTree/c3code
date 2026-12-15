@@ -2,6 +2,7 @@ import {
   WorkshopError,
   type WorkshopGraphLink,
   type WorkshopPendingReview,
+  type WorkshopProvenance,
   type WorkshopRequest,
   type WorkshopContent,
   type WorkshopResult,
@@ -14,7 +15,28 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodePayload = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isWorkshopError = Schema.is(WorkshopError);
+const ARTIFACT_TYPES = ["command_execution", "dynamic_tool", "file_change", "mcp_tool"] as const;
+
+function provenanceForKind(kind: WorkshopSummary["kind"]): WorkshopProvenance {
+  if (kind === "artifacts") return "original";
+  if (kind === "note" || kind === "handoff") return "summary";
+  return "reconstructed";
+}
+
+function extractSnapshotIds(payload: unknown, key: "messages" | "artifacts"): string[] {
+  if (!payload || typeof payload !== "object") return [];
+  const entries = (payload as Record<string, unknown>)[key];
+  if (!Array.isArray(entries)) return [];
+  const ids: string[] = [];
+  for (const entry of entries) {
+    if (entry && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string") {
+      ids.push((entry as { id: string }).id);
+    }
+  }
+  return [...new Set(ids)];
+}
 export function authorized(subject: string) {
   return (
     subject === "desktop-bootstrap" ||
@@ -30,14 +52,49 @@ const snapshot = Effect.fn("WorkshopTransfers.snapshot")(function* (
   threadId: string,
   content: WorkshopContent,
 ) {
-  if (content.kind === "note" || content.kind === "handoff") return yield* encodePayload(content);
+  if (content.kind === "note" || content.kind === "handoff")
+    return yield* encodePayload({ ...content, provenance: "summary" });
   const sql = yield* SqlClient.SqlClient;
+  if (content.kind === "artifacts") {
+    const ids = [...new Set(content.items)];
+    const [size] = yield* sql<{
+      bytes: number;
+    }>`SELECT sum(length(CAST(payload_json AS BLOB))) AS bytes
+      FROM orchestration_v2_projection_turn_items
+      WHERE thread_id=${threadId} AND status='completed' AND type IN ${sql.in(ARTIFACT_TYPES)} AND turn_item_id IN ${sql.in(ids)}`;
+    if (size && size.bytes > 262144) return yield* new WorkshopError({ reason: "tooLarge" });
+    const rows = yield* sql<{
+      id: string;
+      type: string;
+      version: string;
+      title: string | null;
+      toolName: string | null;
+      fileName: string | null;
+      input: string | null;
+      output: string | null;
+      diffStr: string | null;
+      exitCode: number | null;
+    }>`
+      SELECT turn_item_id AS id, type, updated_at AS version,
+        json_extract(payload_json,'$.title') AS title,
+        json_extract(payload_json,'$.toolName') AS toolName,
+        json_extract(payload_json,'$.fileName') AS fileName,
+        json_extract(payload_json,'$.input') AS input,
+        json_extract(payload_json,'$.output') AS output,
+        json_extract(payload_json,'$.diffStr') AS diffStr,
+        json_extract(payload_json,'$.exitCode') AS exitCode
+      FROM orchestration_v2_projection_turn_items
+      WHERE thread_id=${threadId} AND status='completed' AND type IN ${sql.in(ARTIFACT_TYPES)} AND turn_item_id IN ${sql.in(ids)}
+      ORDER BY ordinal, turn_item_id`;
+    if (!rows.length || rows.length !== ids.length) return yield* unavailable;
+    return yield* encodePayload({ kind: "artifacts", provenance: "original", artifacts: rows });
+  }
   const ids =
     content.kind === "history"
       ? null
       : content.kind === "reply"
         ? [content.message]
-        : content.messages;
+        : [...new Set(content.messages)];
   const filter = ids ? sql`AND message_id IN ${sql.in(ids)}` : sql``;
   const [size] = yield* sql<{
     bytes: number;
@@ -62,7 +119,35 @@ const snapshot = Effect.fn("WorkshopTransfers.snapshot")(function* (
   )
     return yield* unavailable;
   if (rows.length > 500) return yield* new WorkshopError({ reason: "tooLarge" });
-  return yield* encodePayload({ kind: content.kind, messages: rows });
+  return yield* encodePayload({
+    kind: content.kind,
+    provenance: "reconstructed",
+    messages: rows,
+  });
+});
+
+const hasExpiredSources = Effect.fn("WorkshopTransfers.hasExpiredSources")(function* (
+  sourceThreadId: string,
+  kind: WorkshopSummary["kind"],
+  payloadJson: string,
+) {
+  if (kind === "note" || kind === "handoff") return false;
+  const parsed = yield* decodePayload(payloadJson).pipe(Effect.orElseSucceed(() => null));
+  const sql = yield* SqlClient.SqlClient;
+  if (kind === "artifacts") {
+    const ids = extractSnapshotIds(parsed, "artifacts");
+    if (!ids.length) return false;
+    const [row] = yield* sql<{ count: number }>`
+      SELECT count(*) AS count FROM orchestration_v2_projection_turn_items
+      WHERE thread_id=${sourceThreadId} AND turn_item_id IN ${sql.in(ids)}`;
+    return (row?.count ?? 0) < ids.length;
+  }
+  const ids = extractSnapshotIds(parsed, "messages");
+  if (!ids.length) return false;
+  const [row] = yield* sql<{ count: number }>`
+    SELECT count(*) AS count FROM orchestration_v2_projection_messages
+    WHERE thread_id=${sourceThreadId} AND message_id IN ${sql.in(ids)}`;
+  return (row?.count ?? 0) < ids.length;
 });
 
 // Construct once per authenticated socket. Disconnecting invalidates even an unspent review.
@@ -111,7 +196,14 @@ export const make = Effect.gen(function* () {
               AND t.archived_at IS NULL AND t.deleted_at IS NULL
           ))
         ORDER BY w.created_at DESC LIMIT 50`;
-      return { records: [], detail: null, messages: [], links, pending } satisfies WorkshopResult;
+      return {
+        records: [],
+        detail: null,
+        messages: [],
+        artifacts: [],
+        links,
+        pending,
+      } satisfies WorkshopResult;
     }
     const { projectId, threadId, action } = request;
     const approval = reviewed;
@@ -136,9 +228,11 @@ export const make = Effect.gen(function* () {
         VALUES(${action.id},${projectId},${threadId},${action.target},${action.reason},${action.content.kind},${eventId},${payload},${now})`;
     } else if (action.type !== "list") {
       const [row] = yield* sql<
-        Pick<WorkshopSummary, "status" | "source" | "target" | "reason"> & { payload: string }
+        Pick<WorkshopSummary, "status" | "source" | "target" | "reason" | "kind"> & {
+          payload: string;
+        }
       >`
-        SELECT status,source,target,reason,payload FROM workshop_transfers WHERE id=${action.id} AND project_id=${projectId}
+        SELECT status,source,target,reason,kind,payload FROM workshop_transfers WHERE id=${action.id} AND project_id=${projectId}
         AND (source=${threadId} OR (status='delivered' AND (target=${threadId} OR target IS NULL)))`;
       if (!row || row.status === "revoked") return yield* unavailable;
       if (action.type === "revoke") {
@@ -175,7 +269,14 @@ export const make = Effect.gen(function* () {
               target: row.target,
               reason: row.reason,
             };
-          detail = { id: action.id, payload: row.payload, review };
+          const sourceExpired = yield* hasExpiredSources(row.source, row.kind, row.payload);
+          detail = {
+            id: action.id,
+            payload: row.payload,
+            review,
+            provenance: provenanceForKind(row.kind),
+            sourceExpired,
+          };
         }
       }
     }
@@ -190,7 +291,21 @@ export const make = Effect.gen(function* () {
       WorkshopResult["messages"][number]
     >`SELECT message_id AS id,role,substr(json_extract(payload_json,'$.text'),1,120) AS preview
       FROM orchestration_v2_projection_messages WHERE thread_id=${threadId} AND streaming=0 ORDER BY created_at DESC,message_id DESC LIMIT 100`;
-    return { records, detail, messages, links: [], pending: [] } satisfies WorkshopResult;
+    const artifacts = yield* sql<WorkshopResult["artifacts"][number]>`
+      SELECT turn_item_id AS id, type,
+        coalesce(json_extract(payload_json,'$.title'), json_extract(payload_json,'$.toolName'), json_extract(payload_json,'$.fileName'), type) AS title,
+        updated_at AS version
+      FROM orchestration_v2_projection_turn_items
+      WHERE thread_id=${threadId} AND status='completed' AND type IN ${sql.in(ARTIFACT_TYPES)}
+      ORDER BY ordinal DESC, turn_item_id DESC LIMIT 100`;
+    return {
+      records,
+      detail,
+      messages,
+      artifacts,
+      links: [],
+      pending: [],
+    } satisfies WorkshopResult;
   });
   return (request: WorkshopRequest) =>
     sql

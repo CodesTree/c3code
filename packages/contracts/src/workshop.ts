@@ -1,9 +1,25 @@
 import * as Schema from "effect/Schema";
-import { MessageId, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
 
 const Id = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
 const Note = TrimmedNonEmptyString.check(Schema.isMaxLength(8192));
 const Field = Schema.String.check(Schema.isMaxLength(4096));
+const TransferKind = Schema.Literals([
+  "note",
+  "handoff",
+  "history",
+  "selection",
+  "reply",
+  "artifacts",
+]);
+export const WorkshopProvenance = Schema.Literals(["original", "reconstructed", "summary"]);
+export type WorkshopProvenance = typeof WorkshopProvenance.Type;
 const Content = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("note"), text: Note }),
   Schema.Struct({
@@ -20,6 +36,10 @@ const Content = Schema.Union([
     messages: Schema.Array(MessageId).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
   }),
   Schema.Struct({ kind: Schema.Literal("reply"), message: MessageId }),
+  Schema.Struct({
+    kind: Schema.Literal("artifacts"),
+    items: Schema.Array(TurnItemId).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+  }),
 ]);
 export type WorkshopContent = typeof Content.Type;
 
@@ -56,7 +76,7 @@ const Summary = Schema.Struct({
   id: Id,
   source: ThreadId,
   target: Schema.NullOr(ThreadId),
-  kind: Schema.Literals(["note", "handoff", "history", "selection", "reply"]),
+  kind: TransferKind,
   reason: Schema.String,
   eventId: Schema.NullOr(MessageId),
   status: Schema.Literals(["pending", "delivered", "revoked"]),
@@ -77,7 +97,7 @@ const PendingReview = Schema.Struct({
   projectId: ProjectId,
   source: ThreadId,
   target: Schema.NullOr(ThreadId),
-  kind: Schema.Literals(["note", "handoff", "history", "selection", "reply"]),
+  kind: TransferKind,
   reason: Schema.String,
   createdAt: Schema.String,
 });
@@ -86,10 +106,24 @@ export type WorkshopPendingReview = typeof PendingReview.Type;
 export const WorkshopResult = Schema.Struct({
   records: Schema.Array(Summary),
   detail: Schema.NullOr(
-    Schema.Struct({ id: Id, payload: Schema.String, review: Schema.NullOr(Id) }),
+    Schema.Struct({
+      id: Id,
+      payload: Schema.String,
+      review: Schema.NullOr(Id),
+      provenance: WorkshopProvenance,
+      sourceExpired: Schema.Boolean,
+    }),
   ),
   messages: Schema.Array(
     Schema.Struct({ id: MessageId, role: Schema.String, preview: Schema.String }),
+  ),
+  artifacts: Schema.Array(
+    Schema.Struct({
+      id: TurnItemId,
+      type: Schema.String,
+      title: Schema.String,
+      version: Schema.String,
+    }),
   ),
   links: Schema.Array(GraphLink),
   pending: Schema.Array(PendingReview),

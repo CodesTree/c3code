@@ -299,7 +299,7 @@ export function WorkshopInbox({
                 {title(row.source)} → {title(row.target)}
               </p>
               <p className="text-xs text-muted-foreground">
-                {modes[row.kind]} · {states[row.status]} ·{" "}
+                {row.kind === "artifacts" ? row.kind : modes[row.kind]} · {states[row.status]} ·{" "}
                 {new Date(row.decidedAt ?? row.createdAt).toLocaleString()}
               </p>
               {row.status !== "revoked" && (

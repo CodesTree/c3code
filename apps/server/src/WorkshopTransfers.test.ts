@@ -4,6 +4,7 @@ import {
   MessageId,
   ProjectId,
   ThreadId,
+  TurnItemId,
   type WorkshopRequest,
   type WorkshopThreadAction,
 } from "@t3tools/contracts";
@@ -186,6 +187,100 @@ it.effect("reports live delivered graph links and pending recovery items in over
     const afterArchive = yield* session({ action: { type: "overview", projectId: p1 } });
     assert.isEmpty(afterArchive.links);
     assert.isEmpty(afterArchive.pending);
+  }).pipe(
+    Effect.provide(Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), NodeCrypto.layer)),
+  ),
+);
+
+it.effect("snapshots completed tool artifacts with provenance and reports expired sources", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations();
+    yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at) VALUES('p','P','/p','[]','','')`;
+    for (const id of ["a", "b"])
+      yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json) VALUES(${id},'p','T','codex','default','default','','','{}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json)
+      VALUES
+        ('cmd-1','a',1,'command_execution','completed','2026-01-01T00:00:01Z','{"title":"Run tests","output":"29 passed","exitCode":0}'),
+        ('diff-1','a',2,'file_change','completed','2026-01-01T00:00:02Z','{"title":"Update auth","fileName":"auth.ts","diffStr":"+ok"}'),
+        ('running-1','a',3,'command_execution','in_progress','2026-01-01T00:00:03Z','{"title":"Still running"}'),
+        ('foreign-1','b',1,'dynamic_tool','completed','2026-01-01T00:00:04Z','{"title":"Secret tool","output":"secret"}')`;
+
+    const p = ProjectId.make("p"),
+      a = ThreadId.make("a"),
+      b = ThreadId.make("b");
+    const session = yield* WorkshopTransfers.make;
+
+    const listed = yield* session({ projectId: p, threadId: a, action: { type: "list" } });
+    assert.deepEqual(
+      listed.artifacts.map((item) => item.id),
+      [TurnItemId.make("diff-1"), TurnItemId.make("cmd-1")],
+    );
+
+    assert.isTrue(
+      yield* Effect.isFailure(
+        session({
+          projectId: p,
+          threadId: a,
+          action: {
+            type: "prepare",
+            id: "bad-foreign",
+            target: b,
+            reason: "nope",
+            content: { kind: "artifacts", items: [TurnItemId.make("foreign-1")] },
+          },
+        }),
+      ),
+    );
+    assert.isTrue(
+      yield* Effect.isFailure(
+        session({
+          projectId: p,
+          threadId: a,
+          action: {
+            type: "prepare",
+            id: "bad-running",
+            target: b,
+            reason: "nope",
+            content: { kind: "artifacts", items: [TurnItemId.make("running-1")] },
+          },
+        }),
+      ),
+    );
+
+    yield* session({
+      projectId: p,
+      threadId: a,
+      action: {
+        type: "prepare",
+        id: "art-1",
+        target: b,
+        reason: "share verification evidence",
+        content: {
+          kind: "artifacts",
+          items: [TurnItemId.make("cmd-1"), TurnItemId.make("diff-1")],
+        },
+      },
+    });
+    const inspected = yield* session({
+      projectId: p,
+      threadId: a,
+      action: { type: "inspect", id: "art-1" },
+    });
+    assert.equal(inspected.detail?.provenance, "original");
+    assert.isFalse(inspected.detail?.sourceExpired);
+    assert.include(inspected.detail?.payload, "29 passed");
+    assert.include(inspected.detail?.payload, "auth.ts");
+    assert.notInclude(inspected.detail?.payload, "secret");
+
+    yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id='cmd-1'`;
+    const afterExpire = yield* session({
+      projectId: p,
+      threadId: a,
+      action: { type: "inspect", id: "art-1" },
+    });
+    assert.isTrue(afterExpire.detail?.sourceExpired);
+    assert.include(afterExpire.detail?.payload, "29 passed");
   }).pipe(
     Effect.provide(Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), NodeCrypto.layer)),
   ),
