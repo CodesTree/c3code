@@ -8427,7 +8427,11 @@
           [
             "term",
             "select",
-            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8436,7 +8440,11 @@
           [
             "term",
             "select",
-            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13664,7 +13672,17 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -15316,7 +15334,14 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -15349,10 +15374,24 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
@@ -16039,7 +16078,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -21502,7 +21550,7 @@
   "5d79960ab601b701": "Choisir un raccourci",
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
-  "18600b36873c0a35": "Accueil T3 Code",
+  "98bfd8910359d928": "Accueil C3 Code",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -23597,5 +23645,66 @@
   "1b8cfc667adcf52e": "Réinitialiser l’ouverture des fils à votre dernier message",
   "e49e4b1059a2797c": "défilement position ancre sauter bas fin dernier message réponse début lire",
   "f2e105ed82b1ed6f": "Chargement des éléments ignorés…",
-  "6b499328e2821246": "Charger les éléments ignorés"
+  "6b499328e2821246": "Charger les éléments ignorés",
+  "27164853a02e45f0": "Approbation requise",
+  "400670b443c68fba": "Réponse requise",
+  "6c1841338ef69e66": "Action requise",
+  "8a2bea1df682031d": "Limite d’utilisation",
+  "ea957f414eaea601": "Graphe des sessions",
+  "e047e7ba380074f8": "Déplacez les fils avec Maj et les touches fléchées.",
+  "8d072963b1de2e35": "Réinitialiser la disposition",
+  "c73fabf4d45b18de": "Activer les fonctionnalités de l’atelier sur cet appareil.",
+  "888db42ae449986a": "Atelier",
+  "94c388e92cd5abba": "Explorez les fils de tous les projets depuis la palette de commandes.",
+  "44b7c08477214aeb": "Demande",
+  "8542eed2eb4b7c54": "Liste",
+  "8a1f9bbe21d7c3c8": "Précédent",
+  "5eb8c8980296dbfb": "Suivant",
+  "7bb532bc0ef9ab8b": "Connaissances du projet",
+  "07c3d9872752208f": "Transmission structurée",
+  "5e0409b2324051e4": "Texte de la conversation",
+  "44cf76afb873493a": "Messages sélectionnés",
+  "b4c7871ef65c0f06": "Prochaine réponse",
+  "76761b7ac7ebd970": "Décisions",
+  "87908e6d5be4a8d6": "Contraintes",
+  "19fdefffbf191155": "Résultats",
+  "926e7b91c75f13d4": "Références",
+  "865433d0daa8bd18": "En attente de validation",
+  "93d09b982a05c1cd": "Livré",
+  "9cf4d5aa7762b02f": "Révoqué",
+  "a686ec9eebb45961": "Boîte de contexte",
+  "1b74718a06d14314": "Contexte indisponible. Rouvrez la boîte et vérifiez à nouveau.",
+  "826d23e51fd2a691": "La livraison reste dans le graphe. Aucun agent ne démarrera.",
+  "0475363ab0dea4b0": "Nouveau",
+  "5f8faa2808a95a18": "Destinataire",
+  "e861546c2df47d46": "Motif",
+  "24ee39ebbe0c731c": "Objectif",
+  "54dae219d6909c66": "Reconstitué à partir des messages disponibles. Les pièces jointes sont uniquement référencées.",
+  "0a766693fa24fb5d": "Gardez cette boîte ouverte pour préparer la prochaine réponse à la validation.",
+  "5f89ee903680e5d0": "Surveiller la prochaine réponse",
+  "a5326668b2d0574f": "Préparer pour validation",
+  "ad7c6548c1489541": "Estimation des jetons",
+  "407ce49ae84749bb": "Confirmer la livraison",
+  "f7a29ce9000fbeaa": "Vérifiez les transferts de contexte dans le graphe des sessions sur cet hôte.",
+  "ae5363b79077fcdd": "Lignée",
+  "1a7607803e04e69e": "Transfert de contexte",
+  "ca207832aaf6193b": "Vérifications de contexte en attente",
+  "80eea8bf570080ab": "Vérifier",
+  "d6873b5d40e9b937": "Sorties d'outils et diffs",
+  "6c83fc4a4b862650": "Artefact d'outil original",
+  "42cf7e8be1522bfd": "Conversation reconstruite",
+  "b5b997a3d4a241aa": "Résumé rédigé",
+  "a5c50e5fdeb0bbdb": "Aucune sortie d'outil terminée pour le moment.",
+  "86328fbf21d5404d": "Les données sources originales ne sont plus disponibles ; affichage de l'instantané capturé.",
+  "0157f2ca0b063755": "Compétence",
+  "bea8da9ebd65efe0": "Politique",
+  "063404cd5a667474": "Profil",
+  "c76878d80e0b0727": "Leçon",
+  "b18e3e588eda37c4": "Approuvé",
+  "d944d473b825a40b": "Connaissances globales",
+  "c613a25cec3f6abc": "Les entrées approuvées sont partagées entre les projets sur cet hôte. N'incluez pas de données confidentielles de projet.",
+  "b8280dcc9dac7ca8": "Titre",
+  "bad8bbecdafdfe0a": "Catégorie",
+  "a7f28cc2394fa1a7": "Entrée de connaissance",
+  "86bfb0753e22efa6": "Approuver l'entrée globale"
 }

@@ -13737,7 +13737,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15309,7 +15319,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15338,10 +15355,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16032,7 +16063,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -21474,7 +21514,7 @@
   "5d79960ab601b701": "Tastenkürzel wählen",
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
-  "18600b36873c0a35": "T3-Code-Startseite",
+  "98bfd8910359d928": "C3-Code-Startseite",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -23560,5 +23600,66 @@
   "1b8cfc667adcf52e": "Threads bei deiner letzten Nachricht öffnen auf Standard zurücksetzen",
   "e49e4b1059a2797c": "scrollen position anker springen unten ende letzte nachricht antwort anfang lesen",
   "f2e105ed82b1ed6f": "Übersprungene Einträge werden geladen…",
-  "6b499328e2821246": "Übersprungene Einträge laden"
+  "6b499328e2821246": "Übersprungene Einträge laden",
+  "27164853a02e45f0": "Genehmigung erforderlich",
+  "400670b443c68fba": "Eingabe erforderlich",
+  "6c1841338ef69e66": "Aktion erforderlich",
+  "8a2bea1df682031d": "Nutzungslimit",
+  "ea957f414eaea601": "Sitzungsgraph",
+  "e047e7ba380074f8": "Verschiebe Threads mit der Umschalttaste und den Pfeiltasten.",
+  "8d072963b1de2e35": "Layout zurücksetzen",
+  "c73fabf4d45b18de": "Workshop-Funktionen auf diesem Gerät aktivieren.",
+  "888db42ae449986a": "Workshop",
+  "94c388e92cd5abba": "Erkunde Threads projektübergreifend über die Befehlspalette.",
+  "44b7c08477214aeb": "Anfrage",
+  "8542eed2eb4b7c54": "Liste",
+  "8a1f9bbe21d7c3c8": "Zurück",
+  "5eb8c8980296dbfb": "Weiter",
+  "7bb532bc0ef9ab8b": "Projektwissen",
+  "07c3d9872752208f": "Strukturierte Übergabe",
+  "5e0409b2324051e4": "Gesprächstext",
+  "44cf76afb873493a": "Ausgewählte Nachrichten",
+  "b4c7871ef65c0f06": "Nächste Antwort",
+  "76761b7ac7ebd970": "Entscheidungen",
+  "87908e6d5be4a8d6": "Einschränkungen",
+  "19fdefffbf191155": "Ergebnisse",
+  "926e7b91c75f13d4": "Referenzen",
+  "865433d0daa8bd18": "Prüfung ausstehend",
+  "93d09b982a05c1cd": "Zugestellt",
+  "9cf4d5aa7762b02f": "Widerrufen",
+  "a686ec9eebb45961": "Kontext-Posteingang",
+  "1b74718a06d14314": "Kontext nicht verfügbar. Öffne den Posteingang und prüfe erneut.",
+  "826d23e51fd2a691": "Die Zustellung bleibt im Graphen. Kein Agent startet.",
+  "0475363ab0dea4b0": "Neu",
+  "5f8faa2808a95a18": "Empfänger",
+  "e861546c2df47d46": "Grund",
+  "24ee39ebbe0c731c": "Ziel",
+  "54dae219d6909c66": "Aus verfügbaren Nachrichten rekonstruiert. Anhänge werden nur referenziert.",
+  "0a766693fa24fb5d": "Lass den Posteingang offen, um die nächste Antwort zur Prüfung vorzubereiten.",
+  "5f89ee903680e5d0": "Nächste Antwort beobachten",
+  "a5326668b2d0574f": "Zur Prüfung vorbereiten",
+  "ad7c6548c1489541": "Geschätzte Tokens",
+  "407ce49ae84749bb": "Zustellung bestätigen",
+  "f7a29ce9000fbeaa": "Kontextübertragungen im Sitzungsgraphen auf diesem Host prüfen.",
+  "ae5363b79077fcdd": "Abstammung",
+  "1a7607803e04e69e": "Kontextübertragung",
+  "ca207832aaf6193b": "Ausstehende Kontextprüfungen",
+  "80eea8bf570080ab": "Prüfen",
+  "d6873b5d40e9b937": "Tool-Ausgaben & Diffs",
+  "6c83fc4a4b862650": "Originales Tool-Artefakt",
+  "42cf7e8be1522bfd": "Rekonstruierte Konversation",
+  "b5b997a3d4a241aa": "Verfasste Zusammenfassung",
+  "a5c50e5fdeb0bbdb": "Noch keine abgeschlossenen Tool-Ausgaben.",
+  "86328fbf21d5404d": "Ursprüngliche Quelldaten sind nicht mehr verfügbar; gespeicherter Schnappschuss wird angezeigt.",
+  "0157f2ca0b063755": "Skill",
+  "bea8da9ebd65efe0": "Richtlinie",
+  "063404cd5a667474": "Profil",
+  "c76878d80e0b0727": "Erkenntnis",
+  "b18e3e588eda37c4": "Genehmigt",
+  "d944d473b825a40b": "Globales Wissen",
+  "c613a25cec3f6abc": "Genehmigte Einträge werden projektübergreifend auf diesem Host geteilt. Keine vertraulichen Projektdaten aufnehmen.",
+  "b8280dcc9dac7ca8": "Titel",
+  "bad8bbecdafdfe0a": "Kategorie",
+  "a7f28cc2394fa1a7": "Wissenseintrag",
+  "86bfb0753e22efa6": "Globalen Eintrag genehmigen"
 }

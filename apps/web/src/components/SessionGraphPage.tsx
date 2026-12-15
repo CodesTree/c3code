@@ -1,0 +1,284 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ProjectId, WorkshopPendingReview } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { useGT } from "gt-react";
+import { useEffect, useState } from "react";
+
+import { WorkshopGlobalKnowledge } from "./WorkshopGlobalKnowledge";
+import { WorkshopInbox } from "./WorkshopInbox";
+import { useClientSettings } from "../hooks/useSettings";
+import { isElectron } from "~/env";
+import { useProjects, useVisibleThreadShells } from "../state/entities";
+import { useConnectedEnvironmentIds } from "../state/environments";
+import { serverEnvironment } from "../state/server";
+import { useAtomCommand } from "../state/use-atom-command";
+import { buildThreadRouteParams } from "../threadRoutes";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import { GraphCanvas } from "./GraphCanvas";
+import { graphKey, graphNodes, whiteboardCanvasStyle } from "./sessionGraph";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "./ui/select";
+import { SidebarInset, SidebarTrigger } from "./ui/sidebar";
+import WorkflowThreadPane from "./workflows/WorkflowThreadPane";
+
+const pageSize = 60;
+
+export default function SessionGraphPage() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const connectedIds = useConnectedEnvironmentIds();
+  const connected = new Set(connectedIds);
+  const projectList = useProjects().filter((project) => connected.has(project.environmentId));
+  const projects = new Map(
+    projectList.map((project) => [
+      graphKey(project.environmentId, project.id),
+      connected.size > 1 ? `${project.title} · ${project.environmentId}` : project.title,
+    ]),
+  );
+  const projectRefs = new Map(
+    projectList.map((project) => [
+      graphKey(project.environmentId, project.id),
+      { environmentId: project.environmentId, projectId: project.id },
+    ]),
+  );
+  const [scope, setScope] = useState("");
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [overview, setOverview] = useState<{
+    links: { from: string; to: string }[];
+    pending: { environmentId: EnvironmentId; item: WorkshopPendingReview }[];
+  }>({ links: [], pending: [] });
+  const [page, setPage] = useState(0);
+  const threads = useVisibleThreadShells();
+  const inbox = useClientSettings((settings) => settings.workshopInboxEnabled);
+  const loadTransferOverview = useAtomCommand(serverEnvironment.workshopTransfer, {
+    reportFailure: false,
+  });
+  const scopedProject = scope ? projectRefs.get(scope) : undefined;
+  const scopedEnvId = scopedProject?.environmentId ?? null;
+  const scopedProjectId = scopedProject?.projectId ?? null;
+  const knowledgeEnvId = scopedEnvId ?? connectedIds[0] ?? null;
+  async function fetchOverviewData(
+    targets: readonly { environmentId: EnvironmentId; projectId: ProjectId | null }[],
+  ) {
+    const links = new Map<string, { from: string; to: string }>();
+    const pending: { environmentId: EnvironmentId; item: WorkshopPendingReview }[] = [];
+    await Promise.all(
+      targets.map(async ({ environmentId, projectId }) => {
+        const result = await loadTransferOverview({
+          environmentId,
+          input: { action: { type: "overview", projectId } },
+        });
+        if (result._tag !== "Success") return;
+        for (const link of result.value.links) {
+          const from = graphKey(environmentId, link.source);
+          const to = graphKey(environmentId, link.target);
+          links.set(JSON.stringify([from, to]), { from, to });
+        }
+        for (const item of result.value.pending) {
+          pending.push({ environmentId, item });
+        }
+      }),
+    );
+    return { links: [...links.values()], pending };
+  }
+  const overviewTargets: readonly { environmentId: EnvironmentId; projectId: ProjectId | null }[] =
+    scopedEnvId && scopedProjectId
+      ? [{ environmentId: scopedEnvId, projectId: scopedProjectId }]
+      : connectedIds.map((environmentId) => ({ environmentId, projectId: null }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load persisted graph links and interrupted pending reviews from the host server.
+  useEffect(() => {
+    if (!inbox || overviewTargets.length === 0) return;
+    let active = true;
+    void fetchOverviewData(overviewTargets).then((next) => {
+      if (active) setOverview(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [inbox, overviewTargets, fetchOverviewData]);
+  const nodes = graphNodes(threads, projects, scope, query);
+  const last = Math.max(0, Math.ceil(nodes.length / pageSize) - 1);
+  const current = Math.min(page, last);
+  const visible = nodes.slice(current * pageSize, (current + 1) * pageSize);
+  const active = visible.find((node) => node.key === selected);
+  if (selected !== null && !active) setSelected(null);
+  const ref = active && scopeThreadRef(active.thread.environmentId, active.thread.id);
+  const threadTitles = new Map(
+    threads.map((thread) => [graphKey(thread.environmentId, thread.id), thread.title]),
+  );
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+      <WorkspacePageHeader electron={isElectron} className="border-b">
+        <SidebarTrigger />
+        <h1 className="text-sm font-medium">{gt`Session graph`}</h1>
+        <span className="text-xs text-muted-foreground">{nodes.length}</span>
+      </WorkspacePageHeader>
+      <div className="flex min-h-0 flex-1">
+        <div
+          className={
+            active ? "hidden min-w-0 flex-1 flex-col lg:flex" : "flex min-w-0 flex-1 flex-col"
+          }
+        >
+          <div className="flex flex-wrap items-center gap-2 border-b p-2">
+            <Select
+              value={scope}
+              onValueChange={(value) => {
+                if (value === null) return;
+                setScope(value);
+                setPage(0);
+                setSelected(null);
+              }}
+            >
+              <SelectTrigger size="sm" className="max-w-60" aria-label={gt`Project`}>
+                <SelectValue>
+                  {scope ? (projects.get(scope) ?? gt`Unavailable`) : gt`All projects`}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="">{gt`All projects`}</SelectItem>
+                {Array.from(projects, ([key, title]) => (
+                  <SelectItem key={key} value={key}>
+                    {title}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <div className="min-w-36 flex-1">
+              <Input
+                size="sm"
+                type="search"
+                aria-label={gt`Search threads`}
+                placeholder={gt`Search threads`}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setPage(0);
+                  setSelected(null);
+                }}
+              />
+            </div>
+            {last > 0 && (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!current}
+                  onClick={() => {
+                    setPage(current - 1);
+                    setSelected(null);
+                  }}
+                >{gt`Previous`}</Button>
+                <span className="text-xs">
+                  {current + 1} / {last + 1}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={current === last}
+                  onClick={() => {
+                    setPage(current + 1);
+                    setSelected(null);
+                  }}
+                >{gt`Next`}</Button>
+              </>
+            )}
+          </div>
+          {inbox && knowledgeEnvId && (
+            <WorkshopGlobalKnowledge key={knowledgeEnvId} environmentId={knowledgeEnvId} />
+          )}
+          {inbox && overview.pending.length > 0 && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-2 border-b bg-accent/30 px-3 py-1.5 text-xs"
+            >
+              <span className="font-medium">
+                {gt`Pending context reviews`}: {overview.pending.length}
+              </span>
+              {overview.pending.slice(0, 3).map(({ environmentId, item }) => {
+                const sourceKey = graphKey(environmentId, item.source);
+                const sourceTitle = threadTitles.get(sourceKey) ?? item.source;
+                return (
+                  <Button
+                    key={item.id}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const idx = nodes.findIndex((node) => node.key === sourceKey);
+                      if (idx >= 0) {
+                        setPage(Math.floor(idx / pageSize));
+                        setSelected(sourceKey);
+                      } else {
+                        setScope("");
+                        setQuery("");
+                        setPage(0);
+                        setSelected(sourceKey);
+                      }
+                    }}
+                  >
+                    {gt`Review`}: {sourceTitle}
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+          {visible.length ? (
+            <GraphCanvas
+              key={scope || "@all"}
+              layoutScope={scope || "@all"}
+              transfers={inbox ? overview.links : []}
+              nodes={visible}
+              selected={selected}
+              onSelect={setSelected}
+            />
+          ) : (
+            <div
+              className="flex min-h-0 flex-1 items-center justify-center bg-background"
+              style={whiteboardCanvasStyle()}
+            >
+              <p role="status" className="text-sm text-muted-foreground">{gt`No threads found`}</p>
+            </div>
+          )}
+        </div>
+        {active && ref && (
+          <section className="flex min-w-0 flex-1 flex-col border-l">
+            <div className="flex items-center gap-2 border-b p-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setSelected(null)}
+              >{gt`Close`}</Button>
+              <span className="flex-1 truncate text-sm">{active.thread.title}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(ref),
+                  })
+                }
+              >{gt`Open thread`}</Button>
+            </div>
+            {inbox && (
+              <WorkshopInbox
+                key={JSON.stringify([active.key, active.projectKey])}
+                thread={active.thread}
+                threads={threads}
+                onRecords={() => {
+                  void fetchOverviewData(overviewTargets).then(setOverview);
+                }}
+              />
+            )}
+            <WorkflowThreadPane
+              key={active.key}
+              viaEnvironmentId={ref.environmentId}
+              threadRef={ref}
+            />
+          </section>
+        )}
+      </div>
+    </SidebarInset>
+  );
+}

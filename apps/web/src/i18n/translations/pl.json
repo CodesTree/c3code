@@ -9276,7 +9276,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9285,7 +9289,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9294,7 +9302,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9303,7 +9315,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -14730,7 +14746,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16576,7 +16602,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17346,7 +17379,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -22952,7 +22990,7 @@
   "5d79960ab601b701": "Wybierz skrót",
   "2fbd421139ce3c29": "Wstecz",
   "c4828c33d09ed09c": "Do przodu",
-  "18600b36873c0a35": "Strona główna T3 Code",
+  "98bfd8910359d928": "Strona główna C3 Code",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -25172,5 +25210,66 @@
   "1b8cfc667adcf52e": "Przywróć domyślne otwieranie wątków od ostatniej wiadomości",
   "e49e4b1059a2797c": "przewijanie pozycja kotwica skok dół koniec ostatnia wiadomość odpowiedź początek czytanie",
   "f2e105ed82b1ed6f": "Wczytywanie pominiętych elementów…",
-  "6b499328e2821246": "Wczytaj pominięte elementy"
+  "6b499328e2821246": "Wczytaj pominięte elementy",
+  "27164853a02e45f0": "Wymagane zatwierdzenie",
+  "400670b443c68fba": "Wymagana odpowiedź",
+  "6c1841338ef69e66": "Wymagane działanie",
+  "8a2bea1df682031d": "Limit użycia",
+  "ea957f414eaea601": "Graf sesji",
+  "e047e7ba380074f8": "Przesuwaj wątki klawiszem Shift i strzałkami.",
+  "8d072963b1de2e35": "Zresetuj układ",
+  "c73fabf4d45b18de": "Włącz funkcje warsztatu na tym urządzeniu.",
+  "888db42ae449986a": "Warsztat",
+  "94c388e92cd5abba": "Przeglądaj wątki z różnych projektów z palety poleceń.",
+  "44b7c08477214aeb": "Prośba",
+  "8542eed2eb4b7c54": "Lista",
+  "8a1f9bbe21d7c3c8": "Wstecz",
+  "5eb8c8980296dbfb": "Dalej",
+  "7bb532bc0ef9ab8b": "Wiedza projektu",
+  "07c3d9872752208f": "Uporządkowane przekazanie",
+  "5e0409b2324051e4": "Tekst rozmowy",
+  "44cf76afb873493a": "Wybrane wiadomości",
+  "b4c7871ef65c0f06": "Następna odpowiedź",
+  "76761b7ac7ebd970": "Decyzje",
+  "87908e6d5be4a8d6": "Ograniczenia",
+  "19fdefffbf191155": "Ustalenia",
+  "926e7b91c75f13d4": "Odnośniki",
+  "865433d0daa8bd18": "Do sprawdzenia",
+  "93d09b982a05c1cd": "Dostarczono",
+  "9cf4d5aa7762b02f": "Wycofano",
+  "a686ec9eebb45961": "Skrzynka kontekstu",
+  "1b74718a06d14314": "Kontekst niedostępny. Otwórz skrzynkę i sprawdź ponownie.",
+  "826d23e51fd2a691": "Przekazanie pozostaje w grafie. Żaden agent nie zostanie uruchomiony.",
+  "0475363ab0dea4b0": "Nowy",
+  "5f8faa2808a95a18": "Odbiorca",
+  "e861546c2df47d46": "Powód",
+  "24ee39ebbe0c731c": "Cel",
+  "54dae219d6909c66": "Odtworzono z dostępnych wiadomości. Załączniki są tylko odnośnikami.",
+  "0a766693fa24fb5d": "Pozostaw skrzynkę otwartą, aby przygotować następną odpowiedź do sprawdzenia.",
+  "5f89ee903680e5d0": "Obserwuj następną odpowiedź",
+  "a5326668b2d0574f": "Przygotuj do sprawdzenia",
+  "ad7c6548c1489541": "Szacowana liczba tokenów",
+  "407ce49ae84749bb": "Potwierdź dostarczenie",
+  "f7a29ce9000fbeaa": "Sprawdzaj przekazywanie kontekstu w grafie sesji na tym hoście.",
+  "ae5363b79077fcdd": "Pochodzenie",
+  "1a7607803e04e69e": "Transfer kontekstu",
+  "ca207832aaf6193b": "Oczekujące przeglądy kontekstu",
+  "80eea8bf570080ab": "Sprawdź",
+  "d6873b5d40e9b937": "Wyniki narzędzi i diffy",
+  "6c83fc4a4b862650": "Oryginalny artefakt narzędzia",
+  "42cf7e8be1522bfd": "Odtworzona rozmowa",
+  "b5b997a3d4a241aa": "Zredagowane podsumowanie",
+  "a5c50e5fdeb0bbdb": "Brak ukończonych wyników narzędzi.",
+  "86328fbf21d5404d": "Oryginalne dane źródłowe nie są już dostępne; wyświetlono zapisaną migawkę.",
+  "0157f2ca0b063755": "Umiejętność",
+  "bea8da9ebd65efe0": "Polityka",
+  "063404cd5a667474": "Profil",
+  "c76878d80e0b0727": "Wniosek",
+  "b18e3e588eda37c4": "Zatwierdzono",
+  "d944d473b825a40b": "Wiedza globalna",
+  "c613a25cec3f6abc": "Zatwierdzone wpisy są współdzielone między projektami na tym hoście. Nie umieszczaj poufnych danych projektu.",
+  "b8280dcc9dac7ca8": "Tytuł",
+  "bad8bbecdafdfe0a": "Kategoria",
+  "a7f28cc2394fa1a7": "Wpis wiedzy",
+  "86bfb0753e22efa6": "Zatwierdź wpis globalny"
 }

@@ -2595,6 +2595,10 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    workshopTransfer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workshop:transfer",
+      tag: WS_METHODS.workshopTransfer,
+    }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",
       tag: WS_METHODS.workflowsAnswer,

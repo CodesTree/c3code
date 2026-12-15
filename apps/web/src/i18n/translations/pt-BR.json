@@ -8412,7 +8412,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8421,7 +8425,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13626,7 +13634,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15278,7 +15296,14 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15311,10 +15336,24 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -15998,7 +16037,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -21410,7 +21458,7 @@
   "5d79960ab601b701": "Escolher atalho",
   "2fbd421139ce3c29": "Voltar",
   "c4828c33d09ed09c": "Avançar",
-  "18600b36873c0a35": "Início do T3 Code",
+  "98bfd8910359d928": "Início do C3 Code",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -23498,5 +23546,66 @@
   "1b8cfc667adcf52e": "Redefinir abrir conversas na sua última mensagem para o padrão",
   "e49e4b1059a2797c": "rolagem posição âncora pular baixo fim última mensagem resposta início ler",
   "f2e105ed82b1ed6f": "Carregando itens ignorados…",
-  "6b499328e2821246": "Carregar itens ignorados"
+  "6b499328e2821246": "Carregar itens ignorados",
+  "27164853a02e45f0": "Aprovação necessária",
+  "400670b443c68fba": "Resposta necessária",
+  "6c1841338ef69e66": "Ação necessária",
+  "8a2bea1df682031d": "Limite de uso",
+  "ea957f414eaea601": "Grafo de sessões",
+  "e047e7ba380074f8": "Mova as conversas com Shift e as teclas de seta.",
+  "8d072963b1de2e35": "Redefinir layout",
+  "c73fabf4d45b18de": "Ative os recursos da oficina neste dispositivo.",
+  "888db42ae449986a": "Oficina",
+  "94c388e92cd5abba": "Explore conversas de vários projetos pela paleta de comandos.",
+  "44b7c08477214aeb": "Solicitação",
+  "8542eed2eb4b7c54": "Lista",
+  "8a1f9bbe21d7c3c8": "Anterior",
+  "5eb8c8980296dbfb": "Próximo",
+  "7bb532bc0ef9ab8b": "Conhecimento do projeto",
+  "07c3d9872752208f": "Transferência estruturada",
+  "5e0409b2324051e4": "Texto da conversa",
+  "44cf76afb873493a": "Mensagens selecionadas",
+  "b4c7871ef65c0f06": "Próxima resposta",
+  "76761b7ac7ebd970": "Decisões",
+  "87908e6d5be4a8d6": "Restrições",
+  "19fdefffbf191155": "Descobertas",
+  "926e7b91c75f13d4": "Referências",
+  "865433d0daa8bd18": "Aguardando revisão",
+  "93d09b982a05c1cd": "Entregue",
+  "9cf4d5aa7762b02f": "Revogado",
+  "a686ec9eebb45961": "Caixa de contexto",
+  "1b74718a06d14314": "Contexto indisponível. Reabra a caixa e revise novamente.",
+  "826d23e51fd2a691": "A entrega fica no grafo. Nenhum agente será iniciado.",
+  "0475363ab0dea4b0": "Novo",
+  "5f8faa2808a95a18": "Destinatário",
+  "e861546c2df47d46": "Motivo",
+  "24ee39ebbe0c731c": "Objetivo",
+  "54dae219d6909c66": "Reconstruído com as mensagens disponíveis. Os anexos são apenas referências.",
+  "0a766693fa24fb5d": "Mantenha esta caixa aberta para preparar a próxima resposta para revisão.",
+  "5f89ee903680e5d0": "Monitorar próxima resposta",
+  "a5326668b2d0574f": "Preparar para revisão",
+  "ad7c6548c1489541": "Estimativa de tokens",
+  "407ce49ae84749bb": "Confirmar entrega",
+  "f7a29ce9000fbeaa": "Revise as transferências de contexto no grafo de sessões deste host.",
+  "ae5363b79077fcdd": "Linhagem",
+  "1a7607803e04e69e": "Transferência de contexto",
+  "ca207832aaf6193b": "Revisões de contexto pendentes",
+  "80eea8bf570080ab": "Revisar",
+  "d6873b5d40e9b937": "Saídas de ferramentas e diffs",
+  "6c83fc4a4b862650": "Artefato original de ferramenta",
+  "42cf7e8be1522bfd": "Conversa reconstruída",
+  "b5b997a3d4a241aa": "Resumo redigido",
+  "a5c50e5fdeb0bbdb": "Nenhuma saída de ferramenta concluída ainda.",
+  "86328fbf21d5404d": "Os registros originais não estão mais disponíveis; exibindo o snapshot capturado.",
+  "0157f2ca0b063755": "Habilidade",
+  "bea8da9ebd65efe0": "Política",
+  "063404cd5a667474": "Perfil",
+  "c76878d80e0b0727": "Lição",
+  "b18e3e588eda37c4": "Aprovado",
+  "d944d473b825a40b": "Conhecimento global",
+  "c613a25cec3f6abc": "Entradas aprovadas são compartilhadas entre projetos neste host. Não inclua dados confidenciais de projetos.",
+  "b8280dcc9dac7ca8": "Título",
+  "bad8bbecdafdfe0a": "Categoria",
+  "a7f28cc2394fa1a7": "Entrada de conhecimento",
+  "86bfb0753e22efa6": "Aprovar entrada global"
 }

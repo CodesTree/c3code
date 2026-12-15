@@ -8318,7 +8318,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8327,7 +8331,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13524,7 +13532,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -15175,7 +15193,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15207,10 +15232,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15883,7 +15922,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -21278,7 +21326,7 @@
   "5d79960ab601b701": "Välj kortkommando",
   "2fbd421139ce3c29": "Gå tillbaka",
   "c4828c33d09ed09c": "Gå framåt",
-  "18600b36873c0a35": "T3 Code start",
+  "98bfd8910359d928": "C3 Code start",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -23326,5 +23374,66 @@
   "1b8cfc667adcf52e": "Återställ öppna trådar vid ditt senaste meddelande",
   "e49e4b1059a2797c": "rulla position ankare hoppa botten slut senaste meddelande svar början läsa",
   "f2e105ed82b1ed6f": "Läser in överhoppade objekt…",
-  "6b499328e2821246": "Läs in överhoppade objekt"
+  "6b499328e2821246": "Läs in överhoppade objekt",
+  "27164853a02e45f0": "Godkännande krävs",
+  "400670b443c68fba": "Inmatning krävs",
+  "6c1841338ef69e66": "Åtgärd krävs",
+  "8a2bea1df682031d": "Användningsgräns",
+  "ea957f414eaea601": "Sessionsgraf",
+  "e047e7ba380074f8": "Flytta trådar med Skift och piltangenterna.",
+  "8d072963b1de2e35": "Återställ layout",
+  "c73fabf4d45b18de": "Aktivera verkstadsfunktioner på den här enheten.",
+  "888db42ae449986a": "Verkstad",
+  "94c388e92cd5abba": "Utforska trådar i olika projekt via kommandopaletten.",
+  "44b7c08477214aeb": "Begäran",
+  "8542eed2eb4b7c54": "Lista",
+  "8a1f9bbe21d7c3c8": "Föregående",
+  "5eb8c8980296dbfb": "Nästa",
+  "7bb532bc0ef9ab8b": "Projektkunskap",
+  "07c3d9872752208f": "Strukturerad överlämning",
+  "5e0409b2324051e4": "Konversationstext",
+  "44cf76afb873493a": "Valda meddelanden",
+  "b4c7871ef65c0f06": "Nästa svar",
+  "76761b7ac7ebd970": "Beslut",
+  "87908e6d5be4a8d6": "Begränsningar",
+  "19fdefffbf191155": "Resultat",
+  "926e7b91c75f13d4": "Referenser",
+  "865433d0daa8bd18": "Väntar på granskning",
+  "93d09b982a05c1cd": "Levererat",
+  "9cf4d5aa7762b02f": "Återkallat",
+  "a686ec9eebb45961": "Kontextinkorg",
+  "1b74718a06d14314": "Kontexten är inte tillgänglig. Öppna inkorgen och granska igen.",
+  "826d23e51fd2a691": "Leveransen stannar i grafen. Ingen agent startas.",
+  "0475363ab0dea4b0": "Ny",
+  "5f8faa2808a95a18": "Mottagare",
+  "e861546c2df47d46": "Anledning",
+  "24ee39ebbe0c731c": "Mål",
+  "54dae219d6909c66": "Återskapad från tillgängliga meddelanden. Bilagor är bara referenser.",
+  "0a766693fa24fb5d": "Håll inkorgen öppen för att förbereda nästa svar för granskning.",
+  "5f89ee903680e5d0": "Bevaka nästa svar",
+  "a5326668b2d0574f": "Förbered för granskning",
+  "ad7c6548c1489541": "Uppskattat antal token",
+  "407ce49ae84749bb": "Bekräfta leverans",
+  "f7a29ce9000fbeaa": "Granska kontextöverföringar i sessionsgrafen på den här värden.",
+  "ae5363b79077fcdd": "Härkomst",
+  "1a7607803e04e69e": "Kontextöverföring",
+  "ca207832aaf6193b": "Väntande kontextgranskningar",
+  "80eea8bf570080ab": "Granska",
+  "d6873b5d40e9b937": "Verktygsutdata och diffar",
+  "6c83fc4a4b862650": "Ursprunglig verktygsartefakt",
+  "42cf7e8be1522bfd": "Rekonstruerad konversation",
+  "b5b997a3d4a241aa": "Författad sammanfattning",
+  "a5c50e5fdeb0bbdb": "Inga slutförda verktygsutdata ännu.",
+  "86328fbf21d5404d": "Ursprungliga källposter är inte längre tillgängliga; sparad ögonblicksbild visas.",
+  "0157f2ca0b063755": "Färdighet",
+  "bea8da9ebd65efe0": "Policy",
+  "063404cd5a667474": "Profil",
+  "c76878d80e0b0727": "Lärdom",
+  "b18e3e588eda37c4": "Godkänd",
+  "d944d473b825a40b": "Global kunskap",
+  "c613a25cec3f6abc": "Godkända poster delas mellan projekt på den här värden. Inkludera inte konfidentiella projektdata.",
+  "b8280dcc9dac7ca8": "Titel",
+  "bad8bbecdafdfe0a": "Kategori",
+  "a7f28cc2394fa1a7": "Kunskapspost",
+  "86bfb0753e22efa6": "Godkänn global post"
 }

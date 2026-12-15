@@ -8241,7 +8241,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8250,7 +8254,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13377,7 +13385,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15050,7 +15068,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15082,10 +15107,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15767,7 +15806,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -21122,7 +21170,7 @@
   "5d79960ab601b701": "Choose shortcut",
   "2fbd421139ce3c29": "Go back",
   "c4828c33d09ed09c": "Go forward",
-  "18600b36873c0a35": "T3 Code home",
+  "98bfd8910359d928": "C3 Code home",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -23185,5 +23233,66 @@
   "1b8cfc667adcf52e": "Reset open threads at your last message to default",
   "e49e4b1059a2797c": "scroll position anchor jump bottom end last message reply start reading",
   "f2e105ed82b1ed6f": "Loading skipped items…",
-  "6b499328e2821246": "Load skipped items"
+  "6b499328e2821246": "Load skipped items",
+  "27164853a02e45f0": "Approval required",
+  "400670b443c68fba": "Input required",
+  "6c1841338ef69e66": "Action required",
+  "8a2bea1df682031d": "Usage limit",
+  "ea957f414eaea601": "Session graph",
+  "e047e7ba380074f8": "Move threads with Shift and the arrow keys.",
+  "8d072963b1de2e35": "Reset layout",
+  "c73fabf4d45b18de": "Enable Workshop features on this device.",
+  "888db42ae449986a": "Workshop",
+  "94c388e92cd5abba": "Explore threads across projects from the command palette.",
+  "44b7c08477214aeb": "Request",
+  "8542eed2eb4b7c54": "List",
+  "8a1f9bbe21d7c3c8": "Previous",
+  "5eb8c8980296dbfb": "Next",
+  "7bb532bc0ef9ab8b": "Project knowledge",
+  "07c3d9872752208f": "Structured handoff",
+  "5e0409b2324051e4": "Conversation text",
+  "44cf76afb873493a": "Selected messages",
+  "b4c7871ef65c0f06": "Next reply",
+  "76761b7ac7ebd970": "Decisions",
+  "87908e6d5be4a8d6": "Constraints",
+  "19fdefffbf191155": "Findings",
+  "926e7b91c75f13d4": "References",
+  "865433d0daa8bd18": "Pending review",
+  "93d09b982a05c1cd": "Delivered",
+  "9cf4d5aa7762b02f": "Revoked",
+  "a686ec9eebb45961": "Context inbox",
+  "1b74718a06d14314": "Context unavailable. Reopen the inbox and review again.",
+  "826d23e51fd2a691": "Delivery stays in the graph. No agent will start.",
+  "0475363ab0dea4b0": "New",
+  "5f8faa2808a95a18": "Recipient",
+  "e861546c2df47d46": "Reason",
+  "24ee39ebbe0c731c": "Objective",
+  "54dae219d6909c66": "Reconstructed from available messages. Attachments are references only.",
+  "0a766693fa24fb5d": "Keep this inbox open to prepare the next reply for review.",
+  "5f89ee903680e5d0": "Watch next reply",
+  "a5326668b2d0574f": "Prepare for review",
+  "ad7c6548c1489541": "Estimated tokens",
+  "407ce49ae84749bb": "Confirm delivery",
+  "f7a29ce9000fbeaa": "Review context transfers in the session graph on this host.",
+  "ae5363b79077fcdd": "Lineage",
+  "1a7607803e04e69e": "Context transfer",
+  "ca207832aaf6193b": "Pending context reviews",
+  "80eea8bf570080ab": "Review",
+  "d6873b5d40e9b937": "Tool outputs & diffs",
+  "6c83fc4a4b862650": "Original tool artifact",
+  "42cf7e8be1522bfd": "Reconstructed conversation",
+  "b5b997a3d4a241aa": "Authored summary",
+  "a5c50e5fdeb0bbdb": "No completed tool outputs yet.",
+  "86328fbf21d5404d": "Original source records are no longer available; showing captured snapshot.",
+  "0157f2ca0b063755": "Skill",
+  "bea8da9ebd65efe0": "Policy",
+  "063404cd5a667474": "Profile",
+  "c76878d80e0b0727": "Lesson",
+  "b18e3e588eda37c4": "Approved",
+  "d944d473b825a40b": "Global knowledge",
+  "c613a25cec3f6abc": "Approved entries are shared across projects on this host. Do not include confidential project data.",
+  "b8280dcc9dac7ca8": "Title",
+  "bad8bbecdafdfe0a": "Category",
+  "a7f28cc2394fa1a7": "Knowledge entry",
+  "86bfb0753e22efa6": "Approve global entry"
 }

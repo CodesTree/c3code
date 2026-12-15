@@ -554,6 +554,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "workshop",
+    title: msg("Workshop"),
+    to: "/settings/labs",
+    searchTerms: [msg("Session graph")],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",
