@@ -1,13 +1,16 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ProjectId, WorkshopPendingReview } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { WorkshopInbox } from "./WorkshopInbox";
 import { useClientSettings } from "../hooks/useSettings";
 import { isElectron } from "~/env";
 import { useProjects, useVisibleThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
+import { serverEnvironment } from "../state/server";
+import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { GraphCanvas } from "./GraphCanvas";
@@ -23,33 +26,86 @@ const pageSize = 60;
 export default function SessionGraphPage() {
   const gt = useGT();
   const navigate = useNavigate();
-  const connected = new Set(useConnectedEnvironmentIds());
+  const connectedIds = useConnectedEnvironmentIds();
+  const connected = new Set(connectedIds);
+  const projectList = useProjects().filter((project) => connected.has(project.environmentId));
   const projects = new Map(
-    useProjects()
-      .filter((project) => connected.has(project.environmentId))
-      .map((project) => [
-        graphKey(project.environmentId, project.id),
-        connected.size > 1 ? `${project.title} · ${project.environmentId}` : project.title,
-      ]),
+    projectList.map((project) => [
+      graphKey(project.environmentId, project.id),
+      connected.size > 1 ? `${project.title} · ${project.environmentId}` : project.title,
+    ]),
+  );
+  const projectRefs = new Map(
+    projectList.map((project) => [
+      graphKey(project.environmentId, project.id),
+      { environmentId: project.environmentId, projectId: project.id },
+    ]),
   );
   const [scope, setScope] = useState("");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
-  const [transfers, setTransfers] = useState<{
-    key: string;
+  const [overview, setOverview] = useState<{
     links: { from: string; to: string }[];
-  } | null>(null);
+    pending: { environmentId: EnvironmentId; item: WorkshopPendingReview }[];
+  }>({ links: [], pending: [] });
   const [page, setPage] = useState(0);
   const threads = useVisibleThreadShells();
   const inbox = useClientSettings((settings) => settings.workshopInboxEnabled);
+  const loadTransferOverview = useAtomCommand(serverEnvironment.workshopTransfer, {
+    reportFailure: false,
+  });
+  const scopedProject = scope ? projectRefs.get(scope) : undefined;
+  const scopedEnvId = scopedProject?.environmentId ?? null;
+  const scopedProjectId = scopedProject?.projectId ?? null;
+  async function fetchOverviewData(
+    targets: readonly { environmentId: EnvironmentId; projectId: ProjectId | null }[],
+  ) {
+    const links = new Map<string, { from: string; to: string }>();
+    const pending: { environmentId: EnvironmentId; item: WorkshopPendingReview }[] = [];
+    await Promise.all(
+      targets.map(async ({ environmentId, projectId }) => {
+        const result = await loadTransferOverview({
+          environmentId,
+          input: { action: { type: "overview", projectId } },
+        });
+        if (result._tag !== "Success") return;
+        for (const link of result.value.links) {
+          const from = graphKey(environmentId, link.source);
+          const to = graphKey(environmentId, link.target);
+          links.set(JSON.stringify([from, to]), { from, to });
+        }
+        for (const item of result.value.pending) {
+          pending.push({ environmentId, item });
+        }
+      }),
+    );
+    return { links: [...links.values()], pending };
+  }
+  const overviewTargets: readonly { environmentId: EnvironmentId; projectId: ProjectId | null }[] =
+    scopedEnvId && scopedProjectId
+      ? [{ environmentId: scopedEnvId, projectId: scopedProjectId }]
+      : connectedIds.map((environmentId) => ({ environmentId, projectId: null }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load persisted graph links and interrupted pending reviews from the host server.
+  useEffect(() => {
+    if (!inbox || overviewTargets.length === 0) return;
+    let active = true;
+    void fetchOverviewData(overviewTargets).then((next) => {
+      if (active) setOverview(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [inbox, overviewTargets, fetchOverviewData]);
   const nodes = graphNodes(threads, projects, scope, query);
   const last = Math.max(0, Math.ceil(nodes.length / pageSize) - 1);
   const current = Math.min(page, last);
   const visible = nodes.slice(current * pageSize, (current + 1) * pageSize);
   const active = visible.find((node) => node.key === selected);
-  if (transfers && (!inbox || active?.key !== transfers.key)) setTransfers(null);
   if (selected !== null && !active) setSelected(null);
   const ref = active && scopeThreadRef(active.thread.environmentId, active.thread.id);
+  const threadTitles = new Map(
+    threads.map((thread) => [graphKey(thread.environmentId, thread.id), thread.title]),
+  );
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <WorkspacePageHeader electron={isElectron} className="border-b">
@@ -127,9 +183,44 @@ export default function SessionGraphPage() {
               </>
             )}
           </div>
+          {inbox && overview.pending.length > 0 && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-2 border-b bg-accent/30 px-3 py-1.5 text-xs"
+            >
+              <span className="font-medium">
+                {gt`Pending context reviews`}: {overview.pending.length}
+              </span>
+              {overview.pending.slice(0, 3).map(({ environmentId, item }) => {
+                const sourceKey = graphKey(environmentId, item.source);
+                const sourceTitle = threadTitles.get(sourceKey) ?? item.source;
+                return (
+                  <Button
+                    key={item.id}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const idx = nodes.findIndex((node) => node.key === sourceKey);
+                      if (idx >= 0) {
+                        setPage(Math.floor(idx / pageSize));
+                        setSelected(sourceKey);
+                      } else {
+                        setScope("");
+                        setQuery("");
+                        setPage(0);
+                        setSelected(sourceKey);
+                      }
+                    }}
+                  >
+                    {gt`Review`}: {sourceTitle}
+                  </Button>
+                );
+              })}
+            </div>
+          )}
           {visible.length ? (
             <GraphCanvas
-              transfers={transfers?.links ?? []}
+              transfers={inbox ? overview.links : []}
               nodes={visible}
               selected={selected}
               onSelect={setSelected}
@@ -168,15 +259,8 @@ export default function SessionGraphPage() {
                 key={JSON.stringify([active.key, active.projectKey])}
                 thread={active.thread}
                 threads={threads}
-                onRecords={(records) => {
-                  const links = new Map<string, { from: string; to: string }>();
-                  for (const row of records) {
-                    if (!row.target || row.status !== "delivered") continue;
-                    const from = graphKey(active.thread.environmentId, row.source);
-                    const to = graphKey(active.thread.environmentId, row.target);
-                    links.set(JSON.stringify([from, to]), { from, to });
-                  }
-                  setTransfers({ key: active.key, links: [...links.values()] });
+                onRecords={() => {
+                  void fetchOverviewData(overviewTargets).then(setOverview);
                 }}
               />
             )}

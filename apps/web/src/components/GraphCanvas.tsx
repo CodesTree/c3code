@@ -104,6 +104,26 @@ export function GraphCanvas({
                 setLayout(new Map());
               }}
             >{gt`Reset layout`}</Button>
+            <div className="ms-auto flex items-center gap-3 text-xs text-muted-foreground">
+              <span className="flex items-center gap-1.5">
+                <svg aria-hidden="true" width={20} height={8}>
+                  <path d="M0 4 H18" fill="none" stroke="currentColor" strokeWidth={1.5} />
+                </svg>
+                {gt`Lineage`}
+              </span>
+              <span className="flex items-center gap-1.5 text-primary">
+                <svg aria-hidden="true" width={20} height={8}>
+                  <path
+                    d="M0 4 H18"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeDasharray="5 3"
+                    strokeWidth={1.5}
+                  />
+                </svg>
+                {gt`Context transfer`}
+              </span>
+            </div>
           </>
         )}
       </div>
@@ -150,10 +170,13 @@ export function GraphCanvas({
                 const a = points.get(from);
                 const b = points.get(to);
                 if (!a || !b) return null;
+                const reverse =
+                  context && transfers.some((other) => other.from === to && other.to === from);
+                const shift = reverse ? (from < to ? -10 : 10) : 0;
                 const route =
                   a.y + 120 <= b.y
-                    ? `M${a.x + 112} ${a.y + 96} v16 H${b.x + 112}`
-                    : `M${a.x + 224} ${a.y + 48} h12 V${b.y - 16} H${b.x + 112}`;
+                    ? `M${a.x + 112 + shift} ${a.y + 96} v16 H${b.x + 112 + shift}`
+                    : `M${a.x + 224} ${a.y + 48 + shift} h${12 + (reverse ? (from < to ? 0 : 8) : 0)} V${b.y - 16 + shift} H${b.x + 112 + shift}`;
                 return (
                   <path
                     key={JSON.stringify([context, from, to])}
