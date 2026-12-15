@@ -595,6 +595,10 @@ function OpenCommandPaletteDialog(props: {
           project.id === activeCopyThreadOrDraft.projectId,
       )
     : undefined;
+  const graphEnabled = useClientSettings(
+    (settings) =>
+      settings.labsWarningAccepted && settings.workshopEnabled && settings.sessionGraphEnabled,
+  );
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -2069,6 +2073,19 @@ function OpenCommandPaletteDialog(props: {
       );
     },
   });
+
+  if (graphEnabled) {
+    actionItems.push({
+      kind: "action",
+      value: "action:session-graph",
+      searchTerms: ["workshop", "graph", "sessions", "threads"],
+      title: gt`Session graph`,
+      icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/session-graph" });
+      },
+    });
+  }
 
   if (workflowsReachable) {
     actionItems.push({

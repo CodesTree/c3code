@@ -1,0 +1,160 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useNavigate } from "@tanstack/react-router";
+import { useGT } from "gt-react";
+import { useState } from "react";
+
+import { isElectron } from "~/env";
+import { useProjects, useVisibleThreadShells } from "../state/entities";
+import { useConnectedEnvironmentIds } from "../state/environments";
+import { buildThreadRouteParams } from "../threadRoutes";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import { GraphCanvas } from "./GraphCanvas";
+import { graphKey, graphNodes } from "./sessionGraph";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "./ui/select";
+import { SidebarInset, SidebarTrigger } from "./ui/sidebar";
+import WorkflowThreadPane from "./workflows/WorkflowThreadPane";
+
+const pageSize = 60;
+
+export default function SessionGraphPage() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const connected = new Set(useConnectedEnvironmentIds());
+  const projects = new Map(
+    useProjects()
+      .filter((project) => connected.has(project.environmentId))
+      .map((project) => [
+        graphKey(project.environmentId, project.id),
+        connected.size > 1 ? `${project.title} · ${project.environmentId}` : project.title,
+      ]),
+  );
+  const [scope, setScope] = useState("");
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const nodes = graphNodes(useVisibleThreadShells(), projects, scope, query);
+  const last = Math.max(0, Math.ceil(nodes.length / pageSize) - 1);
+  const current = Math.min(page, last);
+  const visible = nodes.slice(current * pageSize, (current + 1) * pageSize);
+  const active = visible.find((node) => node.key === selected);
+  if (selected !== null && !active) setSelected(null);
+  const ref = active && scopeThreadRef(active.thread.environmentId, active.thread.id);
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+      <WorkspacePageHeader electron={isElectron} className="border-b">
+        <SidebarTrigger />
+        <h1 className="text-sm font-medium">{gt`Session graph`}</h1>
+        <span className="text-xs text-muted-foreground">{nodes.length}</span>
+      </WorkspacePageHeader>
+      <div className="flex min-h-0 flex-1">
+        <div
+          className={
+            active ? "hidden min-w-0 flex-1 flex-col lg:flex" : "flex min-w-0 flex-1 flex-col"
+          }
+        >
+          <div className="flex flex-wrap items-center gap-2 border-b p-2">
+            <Select
+              value={scope}
+              onValueChange={(value) => {
+                if (value === null) return;
+                setScope(value);
+                setPage(0);
+                setSelected(null);
+              }}
+            >
+              <SelectTrigger size="sm" className="max-w-60" aria-label={gt`Project`}>
+                <SelectValue>
+                  {scope ? (projects.get(scope) ?? gt`Unavailable`) : gt`All projects`}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="">{gt`All projects`}</SelectItem>
+                {Array.from(projects, ([key, title]) => (
+                  <SelectItem key={key} value={key}>
+                    {title}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <div className="min-w-36 flex-1">
+              <Input
+                size="sm"
+                type="search"
+                aria-label={gt`Search threads`}
+                placeholder={gt`Search threads`}
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setPage(0);
+                  setSelected(null);
+                }}
+              />
+            </div>
+            {last > 0 && (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!current}
+                  onClick={() => {
+                    setPage(current - 1);
+                    setSelected(null);
+                  }}
+                >{gt`Previous`}</Button>
+                <span className="text-xs">
+                  {current + 1} / {last + 1}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={current === last}
+                  onClick={() => {
+                    setPage(current + 1);
+                    setSelected(null);
+                  }}
+                >{gt`Next`}</Button>
+              </>
+            )}
+          </div>
+          {visible.length ? (
+            <GraphCanvas nodes={visible} selected={selected} onSelect={setSelected} />
+          ) : (
+            <p
+              role="status"
+              className="m-auto text-sm text-muted-foreground"
+            >{gt`No threads found`}</p>
+          )}
+        </div>
+        {active && ref && (
+          <section className="flex min-w-0 flex-1 flex-col border-l">
+            <div className="flex items-center gap-2 border-b p-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setSelected(null)}
+              >{gt`Close`}</Button>
+              <span className="flex-1 truncate text-sm">{active.thread.title}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(ref),
+                  })
+                }
+              >{gt`Open thread`}</Button>
+            </div>
+            <WorkflowThreadPane
+              key={active.key}
+              viaEnvironmentId={ref.environmentId}
+              threadRef={ref}
+            />
+          </section>
+        )}
+      </div>
+    </SidebarInset>
+  );
+}

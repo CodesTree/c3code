@@ -23185,5 +23185,15 @@
   "1b8cfc667adcf52e": "Reset open threads at your last message to default",
   "e49e4b1059a2797c": "scroll position anchor jump bottom end last message reply start reading",
   "f2e105ed82b1ed6f": "Loading skipped items…",
-  "6b499328e2821246": "Load skipped items"
+  "6b499328e2821246": "Load skipped items",
+  "27164853a02e45f0": "Approval required",
+  "400670b443c68fba": "Input required",
+  "6c1841338ef69e66": "Action required",
+  "8a2bea1df682031d": "Usage limit",
+  "ea957f414eaea601": "Session graph",
+  "e047e7ba380074f8": "Move threads with Shift and the arrow keys.",
+  "8d072963b1de2e35": "Reset layout",
+  "c73fabf4d45b18de": "Enable Workshop features on this device.",
+  "888db42ae449986a": "Workshop",
+  "94c388e92cd5abba": "Explore threads across projects from the command palette."
 }
