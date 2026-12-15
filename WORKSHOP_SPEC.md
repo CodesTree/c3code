@@ -665,6 +665,25 @@ Implement project and global graph views, native session integration, expandable
 
 Implement context relationships, authorized communication, knowledge isolation, checkpointing and validated recovery mechanisms.
 
+#### Phase 2 implementation status and traceability
+
+The approved scope is reviewed delivery inside the session graph. A transfer is an immutable snapshot with a single destination. Its approval grants no ongoing access to a conversation.
+
+```text
+Source → Prepare → Pending in SQLite → Inspect → Confirm → Recipient or project inbox
+                         ↑                │                     │
+                         └─ reconnect ────┘                     └─ Revoke access
+```
+
+| Requirements          | Implemented boundary                                                                                                                                                                                                                                                          | Verification and limits                                                                                                                                                                                                                                                                             |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D06, D10              | [Context snapshots](apps/server/src/WorkshopTransfers.ts) preserve available message text, IDs, timestamps and attachment references. The [inbox](apps/web/src/components/WorkshopInbox.tsx) displays the exact payload and a character-based token estimate.                 | Conversation text is reconstructed. History over 500 messages or 256 KiB of source records fails closed. Selection covers the latest 100 finalized messages. Native inheritance, file bodies and standalone tool outputs are outside this slice.                                                    |
+| D07–D09               | A reviewed transfer runs in one direction. The reverse direction requires another review. The next-reply watch prepares one item while open. Approved project knowledge is visible to other threads in that project.                                                          | Replay walkthrough verified pending isolation, delivery, graph direction, revocation and a second project with no access. The [server tests](apps/server/src/WorkshopTransfers.test.ts) cover duplicate events and foreign messages. Global publication and direct agent messaging remain disabled. |
+| D40–D42, D44, D48–D49 | [SQLite checkpoints](apps/server/src/persistence/Migrations/145_WorkshopTransfers.ts) persist independently of chat. Reopening the source inbox lists pending work first. Inspection issues a socket-bound review token. Confirmation rechecks project and thread membership. | A Windows forced process exit against disposable SQLite preserved the pending item. Restart rejected the old review. Fresh confirmation followed by another restart produced one delivery and zero provider runs. No scheduler, workflow replay, Git action or provider continuation participates.  |
+| D51–D55, D57          | Enable Workshop, Session graph and Context inbox in Labs. [RPC permissions](packages/contracts/src/clientRpcPermissions.ts) and a server bootstrap identity check restrict access. No new dependency.                                                                         | Verified in the Windows web client. Desktop shares the web UI. Packaged desktop and macOS remain unverified. Ordinary paired clients, agents and schedules cannot approve. No native mobile graph surface was added.                                                                                |
+
+The inbox lists up to 100 records per thread. Revocation prevents future retrieval and cannot erase a copy already read. Disabling the feature hides the UI and leaves checkpoints intact. Factory execution remains gated separately.
+
 ### Phase 3 — Factory MVP
 
 Implement interview-first requirements gathering, complexity assessment, dynamic workflow construction, same-engine execution, basic agent allocation and verified local delivery.
