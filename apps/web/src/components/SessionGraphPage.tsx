@@ -225,6 +225,8 @@ export default function SessionGraphPage() {
           )}
           {visible.length ? (
             <GraphCanvas
+              key={scope || "@all"}
+              layoutScope={scope || "@all"}
               transfers={inbox ? overview.links : []}
               nodes={visible}
               selected={selected}

@@ -5,12 +5,60 @@ import { useRef, useState } from "react";
 import { graphEdges, whiteboardCanvasStyle, type graphNodes } from "./sessionGraph";
 import { Button } from "./ui/button";
 
+function layoutStorageKey(scope: string) {
+  return `c3code:session-graph-layout:${scope}`;
+}
+
+function loadSavedLayout(scope: string): Map<string, { x: number; y: number }> {
+  const result = new Map<string, { x: number; y: number }>();
+  try {
+    const raw = window.localStorage.getItem(layoutStorageKey(scope));
+    if (!raw) return result;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return result;
+    for (const [key, value] of Object.entries(parsed)) {
+      if (result.size >= 500) break;
+      if (
+        value &&
+        typeof value === "object" &&
+        typeof (value as { x?: unknown }).x === "number" &&
+        typeof (value as { y?: unknown }).y === "number" &&
+        Number.isFinite((value as { x: number }).x) &&
+        Number.isFinite((value as { y: number }).y)
+      ) {
+        result.set(key, {
+          x: Math.max(0, (value as { x: number }).x),
+          y: Math.max(0, (value as { y: number }).y),
+        });
+      }
+    }
+  } catch {
+    return new Map();
+  }
+  return result;
+}
+
+function persistLayout(scope: string, layout: Map<string, { x: number; y: number }>) {
+  try {
+    const key = layoutStorageKey(scope);
+    if (layout.size === 0) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, JSON.stringify(Object.fromEntries(layout)));
+    }
+  } catch {
+    // Ignore storage quota or private-mode failures.
+  }
+}
+
 export function GraphCanvas({
+  layoutScope,
   nodes,
   transfers,
   selected,
   onSelect,
 }: {
+  layoutScope: string;
   nodes: ReturnType<typeof graphNodes>;
   transfers: readonly { from: string; to: string }[];
   selected: string | null;
@@ -20,14 +68,18 @@ export function GraphCanvas({
   const [list, setList] = useState(false);
   const [zoom, setZoom] = useState(100);
   const [panning, setPanning] = useState(false);
-  const [layout, setLayout] = useState(new Map<string, { x: number; y: number }>());
+  const [layout, setLayout] = useState(() => loadSavedLayout(layoutScope));
   const [previous, setPrevious] = useState<typeof layout | null>(null);
   const pan = useRef<{ x: number; y: number } | null>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(
     null,
   );
+  function updateLayout(next: Map<string, { x: number; y: number }>) {
+    setLayout(next);
+    persistLayout(layoutScope, next);
+  }
   function move(key: string, x: number, y: number) {
-    setLayout(new Map(layout).set(key, { x: Math.max(0, x), y: Math.max(0, y) }));
+    updateLayout(new Map(layout).set(key, { x: Math.max(0, x), y: Math.max(0, y) }));
   }
   const labels = {
     connecting: gt`Connecting`,
@@ -91,7 +143,7 @@ export function GraphCanvas({
               variant="ghost"
               disabled={!previous}
               onClick={() => {
-                if (previous) setLayout(previous);
+                if (previous) updateLayout(previous);
                 setPrevious(null);
               }}
             >{gt`Undo`}</Button>
@@ -101,7 +153,7 @@ export function GraphCanvas({
               disabled={!layout.size}
               onClick={() => {
                 setPrevious(layout);
-                setLayout(new Map());
+                updateLayout(new Map());
               }}
             >{gt`Reset layout`}</Button>
             <div className="ms-auto flex items-center gap-3 text-xs text-muted-foreground">
