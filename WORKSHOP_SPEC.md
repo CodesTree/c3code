@@ -684,6 +684,10 @@ Source → Prepare → Pending in SQLite → Inspect → Confirm → Recipient o
 
 The inbox lists up to 100 records per thread. Revocation prevents future retrieval and cannot erase a copy already read. Disabling the feature hides the UI and leaves checkpoints intact. Factory execution remains gated separately.
 
+**Windows verification, 2026-12-17.** D06/D10 inspection checks the captured source ID and version. A changed or deleted original leaves the immutable snapshot readable with an availability warning. D41/D42 recovery opens the selected pending snapshot even when search excluded its source, then waits for a separate confirmation. The graph requests an overview on scope changes and explicit inbox updates. The host returns at most 50 pending reviews per overview and 200 delivered links.
+
+The packaged x64 client passed the Windows payload and native runtime checks without the optional precompiled server cache. An isolated restart rejected the old approval token. Reviewing and delivering a handoff, then separately approving and revoking global knowledge, left message and provider run counts unchanged. D55 remains open for macOS. No native turn resumption or factory execution was tested or enabled.
+
 ### Phase 3 — Factory MVP
 
 Implement interview-first requirements gathering, complexity assessment, dynamic workflow construction, same-engine execution, basic agent allocation and verified local delivery.
