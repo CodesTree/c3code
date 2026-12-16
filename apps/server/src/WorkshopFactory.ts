@@ -386,7 +386,7 @@ export const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
-  const processRunner = yield* ProcessRunner.ProcessRunner;
+  const processRunnerOption = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
 
   let reviewed:
     | {
@@ -1114,7 +1114,8 @@ export const make = Effect.gen(function* () {
             timeoutBehavior: "timedOutResult",
           };
 
-      const result = yield* processRunner.run(runInput).pipe(
+      if (Option.isNone(processRunnerOption)) return yield* unavailable;
+      const result = yield* processRunnerOption.value.run(runInput).pipe(
         Effect.orElseSucceed((): ProcessRunner.ProcessRunOutput => ({
           stdout: "",
           stderr: "Failed to spawn verification command.",
