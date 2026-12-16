@@ -15,7 +15,12 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { GraphCanvas } from "./GraphCanvas";
-import { graphKey, graphNodes, whiteboardCanvasStyle } from "./sessionGraph";
+import {
+  graphKey,
+  graphNodes,
+  whiteboardCanvasStyle,
+  type GraphTransferEdge,
+} from "./sessionGraph";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "./ui/select";
@@ -50,7 +55,7 @@ export default function SessionGraphPage() {
   const [revision, setRevision] = useState(0);
   const [overview, setOverview] = useState<{
     key: string;
-    links: { from: string; to: string }[];
+    links: GraphTransferEdge[];
     pending: { environmentId: EnvironmentId; item: WorkshopPendingReview }[];
   } | null>(null);
   const [page, setPage] = useState(0);
@@ -66,7 +71,7 @@ export default function SessionGraphPage() {
   async function fetchOverviewData(
     targets: readonly { environmentId: EnvironmentId; projectId: ProjectId | null }[],
   ) {
-    const links = new Map<string, { from: string; to: string }>();
+    const links = new Map<string, GraphTransferEdge>();
     const pending: { environmentId: EnvironmentId; item: WorkshopPendingReview }[] = [];
     await Promise.all(
       targets.map(async ({ environmentId, projectId }) => {
@@ -78,7 +83,14 @@ export default function SessionGraphPage() {
         for (const link of result.value.links) {
           const from = graphKey(environmentId, link.source);
           const to = graphKey(environmentId, link.target);
-          links.set(JSON.stringify([from, to]), { from, to });
+          links.set(JSON.stringify([link.origin, from, to]), {
+            from,
+            to,
+            origin: link.origin,
+            count: link.count,
+            latestAt: link.latestAt,
+            latestSummary: link.latestSummary,
+          });
         }
         for (const item of result.value.pending) {
           pending.push({ environmentId, item });
@@ -236,7 +248,10 @@ export default function SessionGraphPage() {
               transfers={overview?.key === overviewKey ? overview.links : []}
               nodes={visible}
               selected={selected}
+              canConnect={inbox}
               onSelect={(key) => setSelection({ key })}
+              onConnect={(sourceKey) => setSelection({ key: sourceKey })}
+              onSelectEdge={(edge) => setSelection({ key: edge.to })}
             />
           ) : (
             <div
