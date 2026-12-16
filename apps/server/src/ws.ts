@@ -53,6 +53,7 @@ import {
   type ScheduledTaskListResult,
   WorkflowRequestError,
   WorkshopError,
+  WorkshopFactoryError,
   AuthSessionId,
   ClientConnectionMethod,
   ClientDeviceType,
@@ -164,6 +165,8 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as ProcessRunner from "./processRunner.ts";
+import * as WorkshopFactory from "./WorkshopFactory.ts";
 import * as WorkshopTransfers from "./WorkshopTransfers.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2121,6 +2124,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workshopTransfer = yield* WorkshopTransfers.make;
+      const workshopFactory = yield* WorkshopFactory.make;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -3233,6 +3237,10 @@ export const layerWsRpc = (
           WorkshopTransfers.authorized(currentSession.subject)
             ? workshopTransfer(input)
             : Effect.fail(new WorkshopError({ reason: "denied" })),
+        [WS_METHODS.workshopFactory]: (input) =>
+          WorkshopTransfers.authorized(currentSession.subject)
+            ? workshopFactory(input)
+            : Effect.fail(new WorkshopFactoryError({ reason: "denied" })),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
@@ -4827,6 +4835,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
+    yield* WorkshopFactory.reconcileInterruptedOnStartup().pipe(Effect.orElseSucceed(() => 0));
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4918,6 +4927,7 @@ export const layer = Layer.unwrap(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
+              Layer.provide(ProcessRunner.layer),
               Layer.provide(AcpRegistrySessions.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
               // Installs outlive the connection that started them and lock across clients.

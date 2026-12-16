@@ -53,6 +53,15 @@ describe("RPC authorization scopes", () => {
     ]);
   });
 
+  it("requires access, thread, and source-control scopes for workshop factory", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.workshopFactory, {})).toEqual([
+      AuthAccessWriteScope,
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+      AuthSourceControlWriteScope,
+    ]);
+  });
+
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [
       WS_METHODS.scheduledTasksListWebhookDeliveries,

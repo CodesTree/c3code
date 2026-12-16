@@ -472,7 +472,14 @@ import {
   WorkflowRunsUpdate,
   WorkflowRunsSubscribeInput,
 } from "./workflow.ts";
-import { WorkshopError, WorkshopRequest, WorkshopResult } from "./workshop.ts";
+import {
+  WorkshopError,
+  WorkshopFactoryError,
+  WorkshopFactoryRequest,
+  WorkshopFactoryResult,
+  WorkshopRequest,
+  WorkshopResult,
+} from "./workshop.ts";
 import {
   ScheduledTaskDeleteInput,
   ScheduledTaskDeleteResult,
@@ -686,6 +693,7 @@ export const WS_METHODS = {
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workshopTransfer: "workshop.transfer",
+  workshopFactory: "workshop.factory",
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
   workflowsGet: "workflows.get",
@@ -2561,6 +2569,12 @@ const WsWorkshopTransferRpc = Rpc.make(WS_METHODS.workshopTransfer, {
   error: Schema.Union([WorkshopError, EnvironmentAuthorizationError]),
 });
 
+const WsWorkshopFactoryRpc = Rpc.make(WS_METHODS.workshopFactory, {
+  payload: WorkshopFactoryRequest,
+  success: WorkshopFactoryResult,
+  error: Schema.Union([WorkshopFactoryError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkflowsSubscribeRpc = Rpc.make(WS_METHODS.workflowsSubscribe, {
   payload: WorkflowRunsSubscribeInput,
   success: WorkflowRunsUpdate,
@@ -2807,6 +2821,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,
   WsWorkshopTransferRpc,
+  WsWorkshopFactoryRpc,
   WsWorkflowsAboutRpc,
   WsWorkflowsAnswerRpc,
   WsWorkflowsResumeRpc,

@@ -2599,6 +2599,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:workshop:transfer",
       tag: WS_METHODS.workshopTransfer,
     }),
+    workshopFactory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workshop:factory",
+      tag: WS_METHODS.workshopFactory,
+    }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",
       tag: WS_METHODS.workflowsAnswer,
