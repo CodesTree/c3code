@@ -21,17 +21,20 @@ import { Select, SelectTrigger, SelectPopup, SelectItem, SelectValue } from "./u
 export function WorkshopInbox({
   thread,
   threads,
+  review,
   onRecords,
 }: {
   thread: ThreadShell;
   threads: readonly ThreadShell[];
-  onRecords: (records: WorkshopResult["records"]) => void;
+  review: { id: string } | undefined;
+  onRecords: () => void;
 }) {
   const gt = useGT();
   const { environmentId, projectId, id: threadId } = thread;
   const allowed = useAtomValue(serverEnvironment.workshopTransfer.permissionAtom(environmentId));
   const send = useAtomCommand(serverEnvironment.workshopTransfer, { reportFailure: false });
   const [data, setData] = useState<WorkshopResult | null>(null);
+  const [completedReview, setCompletedReview] = useState<typeof review>();
   const [sending, setBusy] = useState(false);
   const [compose, setCompose] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -53,13 +56,14 @@ export function WorkshopInbox({
     const result = await send({ environmentId, input: { projectId, threadId, action } });
     if (action.type === "prepare" && action.content.kind === "reply") setWatch(null);
     setBusy(false);
+    setCompletedReview(review);
     if (result._tag === "Failure") {
-      onRecords([]);
+      onRecords();
       setData(null);
       setFailed(true);
       return;
     }
-    onRecords(result.value.records);
+    onRecords();
     setData(result.value);
     if (action.type === "prepare" || action.type === "inspect") setCompose(false);
     if (action.type === "prepare") {
@@ -70,6 +74,11 @@ export function WorkshopInbox({
       setReason("");
     }
   }
+  const inspect = useEffectEvent((id: string) => submit({ type: "inspect", id }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A recovery click requests a fresh socket-bound review from the host.
+  useEffect(() => {
+    if (review && allowed) void inspect(review.id);
+  }, [review, allowed]);
   const modes = {
     note: gt`Note`,
     handoff: gt`Structured handoff`,
@@ -101,7 +110,7 @@ export function WorkshopInbox({
   const latest = thread.latestRun;
   const reply = latest?.status === "completed" ? latest.assistantMessageId : null;
   const staging = watch && reply && watch.since !== reply;
-  const busy = sending || !!staging;
+  const busy = sending || !!staging || (!!review && completedReview !== review);
   const prepareReply = useEffectEvent(submit);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stage a single review when the native session publishes a completed reply.
   useEffect(() => {
@@ -145,6 +154,9 @@ export function WorkshopInbox({
   if (!allowed) return null;
   const states = { pending: gt`Pending review`, delivered: gt`Delivered`, revoked: gt`Revoked` };
   const detail = data?.detail;
+  const records = review
+    ? data?.records.toSorted((a, b) => Number(b.id === review.id) - Number(a.id === review.id))
+    : data?.records;
   return (
     <div className="border-b text-sm">
       <div className="flex items-center gap-2 px-3 py-1">
@@ -155,7 +167,7 @@ export function WorkshopInbox({
           onClick={() => {
             setWatch(null);
             if (data) {
-              onRecords([]);
+              onRecords();
               setData(null);
             } else void run({ type: "list" });
           }}
@@ -328,7 +340,7 @@ export function WorkshopInbox({
               )}
             </fieldset>
           )}
-          {data.records.map((row) => (
+          {records?.map((row) => (
             <div key={row.id} className="space-y-1 border-t pt-2 wrap-anywhere">
               <p className="font-medium">{row.reason}</p>
               <p>

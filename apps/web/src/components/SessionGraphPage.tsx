@@ -2,7 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, WorkshopPendingReview } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { WorkshopGlobalKnowledge } from "./WorkshopGlobalKnowledge";
 import { WorkshopInbox } from "./WorkshopInbox";
@@ -44,11 +44,15 @@ export default function SessionGraphPage() {
   );
   const [scope, setScope] = useState("");
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ key: string; review?: { id: string } } | null>(null);
+  const selected = selection?.key ?? null;
+
+  const [revision, setRevision] = useState(0);
   const [overview, setOverview] = useState<{
+    key: string;
     links: { from: string; to: string }[];
     pending: { environmentId: EnvironmentId; item: WorkshopPendingReview }[];
-  }>({ links: [], pending: [] });
+  } | null>(null);
   const [page, setPage] = useState(0);
   const threads = useVisibleThreadShells();
   const inbox = useClientSettings((settings) => settings.workshopInboxEnabled);
@@ -87,26 +91,34 @@ export default function SessionGraphPage() {
     scopedEnvId && scopedProjectId
       ? [{ environmentId: scopedEnvId, projectId: scopedProjectId }]
       : connectedIds.map((environmentId) => ({ environmentId, projectId: null }));
+  const overviewKey =
+    inbox && overviewTargets.length ? JSON.stringify([overviewTargets, revision]) : null;
+  const loadOverview = useEffectEvent(() => fetchOverviewData(overviewTargets));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load persisted graph links and interrupted pending reviews from the host server.
   useEffect(() => {
-    if (!inbox || overviewTargets.length === 0) return;
+    if (!overviewKey) return;
     let active = true;
-    void fetchOverviewData(overviewTargets).then((next) => {
-      if (active) setOverview(next);
+    void loadOverview().then((next) => {
+      if (active) setOverview({ ...next, key: overviewKey });
     });
     return () => {
       active = false;
     };
-  }, [inbox, overviewTargets, fetchOverviewData]);
+  }, [overviewKey]);
   const nodes = graphNodes(threads, projects, scope, query);
   const last = Math.max(0, Math.ceil(nodes.length / pageSize) - 1);
   const current = Math.min(page, last);
   const visible = nodes.slice(current * pageSize, (current + 1) * pageSize);
   const active = visible.find((node) => node.key === selected);
-  if (selected !== null && !active) setSelected(null);
+  if (selected !== null && !active) setSelection(null);
   const ref = active && scopeThreadRef(active.thread.environmentId, active.thread.id);
-  const threadTitles = new Map(
-    threads.map((thread) => [graphKey(thread.environmentId, thread.id), thread.title]),
+  const scopeNodes = query ? graphNodes(threads, projects, scope, "") : nodes;
+  const sources = new Map(scopeNodes.map((node, index) => [node.key, { node, index }]));
+  const reviews = (overview?.key === overviewKey ? overview.pending : []).flatMap(
+    ({ environmentId, item }) => {
+      const source = sources.get(graphKey(environmentId, item.source));
+      return source && source.node.thread.projectId === item.projectId ? [{ ...source, item }] : [];
+    },
   );
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
@@ -128,7 +140,7 @@ export default function SessionGraphPage() {
                 if (value === null) return;
                 setScope(value);
                 setPage(0);
-                setSelected(null);
+                setSelection(null);
               }}
             >
               <SelectTrigger size="sm" className="max-w-60" aria-label={gt`Project`}>
@@ -155,7 +167,7 @@ export default function SessionGraphPage() {
                 onChange={(event) => {
                   setQuery(event.target.value);
                   setPage(0);
-                  setSelected(null);
+                  setSelection(null);
                 }}
               />
             </div>
@@ -167,7 +179,7 @@ export default function SessionGraphPage() {
                   disabled={!current}
                   onClick={() => {
                     setPage(current - 1);
-                    setSelected(null);
+                    setSelection(null);
                   }}
                 >{gt`Previous`}</Button>
                 <span className="text-xs">
@@ -179,7 +191,7 @@ export default function SessionGraphPage() {
                   disabled={current === last}
                   onClick={() => {
                     setPage(current + 1);
-                    setSelected(null);
+                    setSelection(null);
                   }}
                 >{gt`Next`}</Button>
               </>
@@ -188,36 +200,30 @@ export default function SessionGraphPage() {
           {inbox && knowledgeEnvId && (
             <WorkshopGlobalKnowledge key={knowledgeEnvId} environmentId={knowledgeEnvId} />
           )}
-          {inbox && overview.pending.length > 0 && (
+          {inbox && reviews.length > 0 && (
             <div
               role="status"
-              className="flex flex-wrap items-center gap-2 border-b bg-accent/30 px-3 py-1.5 text-xs"
+              className="flex max-h-28 flex-wrap items-center gap-2 overflow-y-auto border-b bg-accent/30 px-3 py-1.5 text-xs"
             >
               <span className="font-medium">
-                {gt`Pending context reviews`}: {overview.pending.length}
+                {gt`Pending context reviews`}: {reviews.length}
               </span>
-              {overview.pending.slice(0, 3).map(({ environmentId, item }) => {
-                const sourceKey = graphKey(environmentId, item.source);
-                const sourceTitle = threadTitles.get(sourceKey) ?? item.source;
+              {reviews.map(({ node, index, item }) => {
                 return (
                   <Button
-                    key={item.id}
+                    key={graphKey(node.thread.environmentId, item.id)}
                     size="sm"
                     variant="outline"
+                    className="max-w-full"
                     onClick={() => {
-                      const idx = nodes.findIndex((node) => node.key === sourceKey);
-                      if (idx >= 0) {
-                        setPage(Math.floor(idx / pageSize));
-                        setSelected(sourceKey);
-                      } else {
-                        setScope("");
-                        setQuery("");
-                        setPage(0);
-                        setSelected(sourceKey);
-                      }
+                      setQuery("");
+                      setPage(Math.floor(index / pageSize));
+                      setSelection({ key: node.key, review: { id: item.id } });
                     }}
                   >
-                    {gt`Review`}: {sourceTitle}
+                    <span className="truncate">
+                      {gt`Review`}: {node.thread.title} {"\u00b7"} {item.reason}
+                    </span>
                   </Button>
                 );
               })}
@@ -227,10 +233,10 @@ export default function SessionGraphPage() {
             <GraphCanvas
               key={scope || "@all"}
               layoutScope={scope || "@all"}
-              transfers={inbox ? overview.links : []}
+              transfers={overview?.key === overviewKey ? overview.links : []}
               nodes={visible}
               selected={selected}
-              onSelect={setSelected}
+              onSelect={(key) => setSelection({ key })}
             />
           ) : (
             <div
@@ -247,7 +253,7 @@ export default function SessionGraphPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => setSelected(null)}
+                onClick={() => setSelection(null)}
               >{gt`Close`}</Button>
               <span className="flex-1 truncate text-sm">{active.thread.title}</span>
               <Button
@@ -266,9 +272,8 @@ export default function SessionGraphPage() {
                 key={JSON.stringify([active.key, active.projectKey])}
                 thread={active.thread}
                 threads={threads}
-                onRecords={() => {
-                  void fetchOverviewData(overviewTargets).then(setOverview);
-                }}
+                review={selection?.review}
+                onRecords={() => setRevision((value) => value + 1)}
               />
             )}
             <WorkflowThreadPane
