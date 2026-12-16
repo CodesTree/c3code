@@ -273,6 +273,7 @@ import {
 import {
   SidebarChromeFooter,
   SidebarChromeHeader,
+  SidebarFactory,
   SidebarSessionGraph,
 } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
@@ -3637,6 +3638,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onClearSearch={clearThreadSearch}
             />
             <SidebarSessionGraph />
+            <SidebarFactory />
           </SidebarGroup>
         }
       >

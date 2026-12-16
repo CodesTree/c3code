@@ -601,6 +601,10 @@ function OpenCommandPaletteDialog(props: {
     (settings) =>
       settings.labsWarningAccepted && settings.workshopEnabled && settings.sessionGraphEnabled,
   );
+  const factoryEnabled = useClientSettings(
+    (settings) =>
+      settings.labsWarningAccepted && settings.workshopEnabled && settings.workshopFactoryEnabled,
+  );
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -2089,6 +2093,23 @@ function OpenCommandPaletteDialog(props: {
           return;
         }
         await navigate({ to: "/session-graph" });
+      },
+    });
+  }
+
+  if (factoryEnabled) {
+    actionItems.push({
+      kind: "action",
+      value: "action:software-factory",
+      searchTerms: ["workshop", "factory", "autonomous", "workflow", "interview"],
+      title: gt`Software factory`,
+      icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        if (pathname === "/factory") {
+          await navigateToMainApp();
+          return;
+        }
+        await navigate({ to: "/factory" });
       },
     });
   }

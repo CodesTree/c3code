@@ -318,35 +318,51 @@ function WorkshopRow() {
       }
     >
       {settings.workshopEnabled ? (
-        <SettingsRow
-          title={gt`Session graph`}
-          devicePreference
-          description={gt`Explore threads across projects from the command palette.`}
-          control={
-            <Switch
-              checked={settings.sessionGraphEnabled}
-              onCheckedChange={(sessionGraphEnabled) => updateSettings({ sessionGraphEnabled })}
-              aria-label={gt`Session graph`}
-            />
-          }
-        >
-          {settings.sessionGraphEnabled && (
-            <SettingsRow
-              title={gt`Context inbox`}
-              devicePreference
-              description={gt`Review context transfers in the session graph on this host.`}
-              control={
-                <Switch
-                  checked={settings.workshopInboxEnabled}
-                  onCheckedChange={(workshopInboxEnabled) =>
-                    updateSettings({ workshopInboxEnabled })
-                  }
-                  aria-label={gt`Context inbox`}
-                />
-              }
-            />
-          )}
-        </SettingsRow>
+        <>
+          <SettingsRow
+            title={gt`Session graph`}
+            devicePreference
+            description={gt`Explore threads across projects from the command palette.`}
+            control={
+              <Switch
+                checked={settings.sessionGraphEnabled}
+                onCheckedChange={(sessionGraphEnabled) => updateSettings({ sessionGraphEnabled })}
+                aria-label={gt`Session graph`}
+              />
+            }
+          >
+            {settings.sessionGraphEnabled && (
+              <SettingsRow
+                title={gt`Context inbox`}
+                devicePreference
+                description={gt`Review context transfers in the session graph on this host.`}
+                control={
+                  <Switch
+                    checked={settings.workshopInboxEnabled}
+                    onCheckedChange={(workshopInboxEnabled) =>
+                      updateSettings({ workshopInboxEnabled })
+                    }
+                    aria-label={gt`Context inbox`}
+                  />
+                }
+              />
+            )}
+          </SettingsRow>
+          <SettingsRow
+            title={gt`Software factory`}
+            devicePreference
+            description={gt`Run interview-first, same-engine factory workflows with approvals and local delivery on this host.`}
+            control={
+              <Switch
+                checked={settings.workshopFactoryEnabled}
+                onCheckedChange={(workshopFactoryEnabled) =>
+                  updateSettings({ workshopFactoryEnabled })
+                }
+                aria-label={gt`Software factory`}
+              />
+            }
+          />
+        </>
       ) : null}
     </SettingsRow>
   );

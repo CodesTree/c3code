@@ -2,6 +2,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
+  FactoryIcon,
   SettingsIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -239,6 +240,58 @@ export function SidebarSessionGraph() {
         >
           <WorkflowIcon />
           <span className="min-w-0 flex-1 truncate">{gt`Session graph`}</span>
+          <span
+            aria-hidden="true"
+            className={cn(
+              "ml-auto inline-flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 transition-colors group-data-[collapsible=icon]:hidden",
+              active
+                ? "justify-end border-primary bg-primary"
+                : "justify-start border-sidebar-border bg-sidebar-control-surface",
+            )}
+          >
+            <span
+              className={cn(
+                "size-2.5 rounded-full transition-colors",
+                active ? "bg-primary-foreground" : "bg-sidebar-muted-foreground/70",
+              )}
+            />
+          </span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
+export function SidebarFactory() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const navigateToMainApp = useNavigateToMainApp();
+  const enabled = useClientSettings(
+    (settings) =>
+      settings.labsWarningAccepted && settings.workshopEnabled && settings.workshopFactoryEnabled,
+  );
+  const active = useLocation({ select: (location) => location.pathname === "/factory" });
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  if (!enabled) return null;
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          type="button"
+          isActive={active}
+          aria-pressed={active}
+          tooltip={gt`Software factory`}
+          onClick={() => {
+            if (isMobile) setOpenMobile(false);
+            if (active) {
+              void navigateToMainApp();
+              return;
+            }
+            void navigate({ to: "/factory" });
+          }}
+        >
+          <FactoryIcon />
+          <span className="min-w-0 flex-1 truncate">{gt`Software factory`}</span>
           <span
             aria-hidden="true"
             className={cn(

@@ -557,7 +557,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "workshop",
     title: msg("Workshop"),
     to: "/settings/labs",
-    searchTerms: [msg("Session graph")],
+    searchTerms: [msg("Session graph"), msg("Software factory")],
   },
   {
     id: "boring-sidebar",
