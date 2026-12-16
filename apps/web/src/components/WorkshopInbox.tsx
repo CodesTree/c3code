@@ -3,8 +3,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { Checkbox } from "./ui/checkbox";
 import type {
   MessageId,
+  ThreadId,
   TurnItemId,
   WorkshopContent,
+  WorkshopGraphLinkOrigin,
   WorkshopResult,
   WorkshopThreadAction,
 } from "@t3tools/contracts";
@@ -22,11 +24,17 @@ export function WorkshopInbox({
   thread,
   threads,
   review,
+  connectTarget,
+  focusPeer,
+  onSelectThread,
   onRecords,
 }: {
   thread: ThreadShell;
   threads: readonly ThreadShell[];
   review: { id: string } | undefined;
+  connectTarget: { targetId: ThreadId; nonce: number } | undefined;
+  focusPeer: { peerId: ThreadId; nonce: number } | undefined;
+  onSelectThread: (threadId: ThreadId) => void;
   onRecords: () => void;
 }) {
   const gt = useGT();
@@ -37,10 +45,24 @@ export function WorkshopInbox({
   const [completedReview, setCompletedReview] = useState<typeof review>();
   const [sending, setBusy] = useState(false);
   const [compose, setCompose] = useState(false);
+  const [peerFilter, setPeerFilter] = useState<ThreadId | null>(null);
+  const [handledConnectNonce, setHandledConnectNonce] = useState<number | null>(null);
+  const [handledPeerNonce, setHandledPeerNonce] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [target, setTarget] = useState("");
   const [reason, setReason] = useState("");
   const [text, setText] = useState("");
+  if (connectTarget && connectTarget.nonce !== handledConnectNonce) {
+    setHandledConnectNonce(connectTarget.nonce);
+    setTarget(connectTarget.targetId);
+    setPeerFilter(null);
+    setCompose(true);
+  }
+  if (focusPeer && focusPeer.nonce !== handledPeerNonce) {
+    setHandledPeerNonce(focusPeer.nonce);
+    setCompose(false);
+    setPeerFilter(focusPeer.peerId);
+  }
   const peers = threads.filter(
     (t) => t.environmentId === environmentId && t.projectId === projectId && !t.archivedAt,
   );
@@ -79,6 +101,11 @@ export function WorkshopInbox({
   useEffect(() => {
     if (review && allowed) void inspect(review.id);
   }, [review, allowed]);
+  const loadList = useEffectEvent(() => submit({ type: "list" }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A canvas connect gesture or edge click loads the thread's inbox and connected context from the host.
+  useEffect(() => {
+    if ((connectTarget || focusPeer) && allowed) void loadList();
+  }, [connectTarget, focusPeer, allowed]);
   const modes = {
     note: gt`Note`,
     handoff: gt`Structured handoff`,
@@ -153,10 +180,26 @@ export function WorkshopInbox({
             : !!text.trim();
   if (!allowed) return null;
   const states = { pending: gt`Pending review`, delivered: gt`Delivered`, revoked: gt`Revoked` };
+  const originLabels: Record<WorkshopGraphLinkOrigin, string> = {
+    transfer: gt`Manual transfer`,
+    dropped: gt`Dropped context`,
+    handoff: gt`Agent handoff`,
+  };
+  const originBadgeClasses: Record<WorkshopGraphLinkOrigin, string> = {
+    transfer: "bg-primary/10 text-primary",
+    dropped: "bg-success/10 text-success",
+    handoff: "bg-info/10 text-info",
+  };
   const detail = data?.detail;
   const records = review
     ? data?.records.toSorted((a, b) => Number(b.id === review.id) - Number(a.id === review.id))
     : data?.records;
+  const visibleHeldContext = (data?.heldContext ?? []).filter((item) => {
+    if (!peerFilter) return true;
+    return item.source === peerFilter || item.target === peerFilter;
+  });
+  const incomingContext = visibleHeldContext.filter((item) => item.direction === "incoming");
+  const outgoingContext = visibleHeldContext.filter((item) => item.direction === "outgoing");
   return (
     <div className="border-b text-sm">
       <div className="flex items-center gap-2 px-3 py-1">
@@ -188,6 +231,131 @@ export function WorkshopInbox({
       {data && (
         <div className="max-h-[48dvh] space-y-3 overflow-auto px-3 pb-3">
           <p className="text-xs text-muted-foreground">{gt`Delivery stays in the graph. No agent will start.`}</p>
+          {(visibleHeldContext.length > 0 || peerFilter !== null) && (
+            <div className="space-y-2 rounded-lg border bg-muted/20 p-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium">{gt`Connected context`}</span>
+                {peerFilter !== null && (
+                  <>
+                    <span className="text-xs text-muted-foreground">· {title(peerFilter)}</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setPeerFilter(null)}
+                    >{gt`Show all`}</Button>
+                  </>
+                )}
+              </div>
+              {visibleHeldContext.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {gt`No shared context recorded for this connection yet.`}
+                </p>
+              ) : (
+                <>
+                  {incomingContext.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {gt`Held from other sessions`} ({incomingContext.length})
+                      </p>
+                      {incomingContext.map((item) => (
+                        <div
+                          key={item.id}
+                          className="space-y-1 rounded-md border bg-background/80 p-2 text-xs wrap-anywhere"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-2xs font-medium ${originBadgeClasses[item.origin]}`}
+                            >
+                              {originLabels[item.origin]}
+                            </span>
+                            <button
+                              type="button"
+                              className="cursor-pointer font-medium underline-offset-2 hover:underline"
+                              onClick={() => onSelectThread(item.source)}
+                            >
+                              {title(item.source)}
+                            </button>
+                            <span className="text-muted-foreground">→ {title(item.target)}</span>
+                          </div>
+                          <p className="font-medium">{item.title}</p>
+                          {item.preview && (
+                            <p className="line-clamp-3 text-muted-foreground">{item.preview}</p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                            <span>{new Date(item.createdAt).toLocaleString()}</span>
+                            {item.transferId && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() => {
+                                  if (item.transferId)
+                                    void run({ type: "inspect", id: item.transferId });
+                                }}
+                              >{gt`Inspect`}</Button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {outgoingContext.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {gt`Shared with other sessions`} ({outgoingContext.length})
+                      </p>
+                      {outgoingContext.map((item) => (
+                        <div
+                          key={item.id}
+                          className="space-y-1 rounded-md border bg-background/80 p-2 text-xs wrap-anywhere"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-2xs font-medium ${originBadgeClasses[item.origin]}`}
+                            >
+                              {originLabels[item.origin]}
+                            </span>
+                            <span className="text-muted-foreground">{title(item.source)} →</span>
+                            {item.target ? (
+                              <button
+                                type="button"
+                                className="cursor-pointer font-medium underline-offset-2 hover:underline"
+                                onClick={() => {
+                                  if (item.target) onSelectThread(item.target);
+                                }}
+                              >
+                                {title(item.target)}
+                              </button>
+                            ) : (
+                              <span className="font-medium">{title(null)}</span>
+                            )}
+                          </div>
+                          <p className="font-medium">{item.title}</p>
+                          {item.preview && (
+                            <p className="line-clamp-3 text-muted-foreground">{item.preview}</p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+                            <span>{new Date(item.createdAt).toLocaleString()}</span>
+                            {item.transferId && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() => {
+                                  if (item.transferId)
+                                    void run({ type: "inspect", id: item.transferId });
+                                }}
+                              >{gt`Inspect`}</Button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           {data.records.length > 0 && (
             <Button
               size="sm"

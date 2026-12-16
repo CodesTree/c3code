@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectId, WorkshopPendingReview } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId, WorkshopPendingReview } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -49,8 +49,14 @@ export default function SessionGraphPage() {
   );
   const [scope, setScope] = useState("");
   const [query, setQuery] = useState("");
-  const [selection, setSelection] = useState<{ key: string; review?: { id: string } } | null>(null);
+  const [selection, setSelection] = useState<{
+    key: string;
+    review?: { id: string };
+    connect?: { targetId: ThreadId; nonce: number };
+    focusPeer?: { peerId: ThreadId; nonce: number };
+  } | null>(null);
   const selected = selection?.key ?? null;
+  const [intentNonce, setIntentNonce] = useState(0);
 
   const [revision, setRevision] = useState(0);
   const [overview, setOverview] = useState<{
@@ -99,12 +105,31 @@ export default function SessionGraphPage() {
     );
     return { links: [...links.values()], pending };
   }
+  const nodes = graphNodes(threads, projects, scope, query);
+  const last = Math.max(0, Math.ceil(nodes.length / pageSize) - 1);
+  const current = Math.min(page, last);
+  const visible = nodes.slice(current * pageSize, (current + 1) * pageSize);
+  const active = visible.find((node) => node.key === selected);
+  if (selected !== null && !active) setSelection(null);
+  const ref = active && scopeThreadRef(active.thread.environmentId, active.thread.id);
+  const scopeNodes = query ? graphNodes(threads, projects, scope, "") : nodes;
+  const sources = new Map(scopeNodes.map((node, index) => [node.key, { node, index }]));
   const overviewTargets: readonly { environmentId: EnvironmentId; projectId: ProjectId | null }[] =
     scopedEnvId && scopedProjectId
       ? [{ environmentId: scopedEnvId, projectId: scopedProjectId }]
       : connectedIds.map((environmentId) => ({ environmentId, projectId: null }));
+  const threadActivityKey = JSON.stringify(
+    scopeNodes.map((node) => [
+      node.key,
+      node.thread.latestRun?.runId ?? null,
+      node.thread.latestRun?.status ?? null,
+      node.thread.latestRun?.assistantMessageId ?? null,
+    ]),
+  );
   const overviewKey =
-    inbox && overviewTargets.length ? JSON.stringify([overviewTargets, revision]) : null;
+    inbox && overviewTargets.length
+      ? JSON.stringify([overviewTargets, revision, threadActivityKey])
+      : null;
   const loadOverview = useEffectEvent(() => fetchOverviewData(overviewTargets));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load persisted graph links and interrupted pending reviews from the host server.
   useEffect(() => {
@@ -117,15 +142,6 @@ export default function SessionGraphPage() {
       active = false;
     };
   }, [overviewKey]);
-  const nodes = graphNodes(threads, projects, scope, query);
-  const last = Math.max(0, Math.ceil(nodes.length / pageSize) - 1);
-  const current = Math.min(page, last);
-  const visible = nodes.slice(current * pageSize, (current + 1) * pageSize);
-  const active = visible.find((node) => node.key === selected);
-  if (selected !== null && !active) setSelection(null);
-  const ref = active && scopeThreadRef(active.thread.environmentId, active.thread.id);
-  const scopeNodes = query ? graphNodes(threads, projects, scope, "") : nodes;
-  const sources = new Map(scopeNodes.map((node, index) => [node.key, { node, index }]));
   const reviews = (overview?.key === overviewKey ? overview.pending : []).flatMap(
     ({ environmentId, item }) => {
       const source = sources.get(graphKey(environmentId, item.source));
@@ -183,6 +199,11 @@ export default function SessionGraphPage() {
                 }}
               />
             </div>
+            {!inbox && (
+              <span className="text-xs text-muted-foreground">
+                {gt`Enable Context inbox in Labs to connect sessions and inspect shared context.`}
+              </span>
+            )}
             {last > 0 && (
               <>
                 <Button
@@ -250,8 +271,40 @@ export default function SessionGraphPage() {
               selected={selected}
               canConnect={inbox}
               onSelect={(key) => setSelection({ key })}
-              onConnect={(sourceKey) => setSelection({ key: sourceKey })}
-              onSelectEdge={(edge) => setSelection({ key: edge.to })}
+              onConnect={(sourceKey, targetKey) => {
+                const sourceEntry = sources.get(sourceKey);
+                const targetEntry = sources.get(targetKey);
+                if (
+                  !sourceEntry ||
+                  !targetEntry ||
+                  sourceEntry.node.projectKey !== targetEntry.node.projectKey
+                ) {
+                  return;
+                }
+                const nextNonce = intentNonce + 1;
+                setIntentNonce(nextNonce);
+                setQuery("");
+                setPage(Math.floor(sourceEntry.index / pageSize));
+                setSelection({
+                  key: sourceEntry.node.key,
+                  connect: { targetId: targetEntry.node.thread.id, nonce: nextNonce },
+                });
+              }}
+              onSelectEdge={(edge) => {
+                const toEntry = sources.get(edge.to);
+                const fromEntry = sources.get(edge.from);
+                if (!toEntry) return;
+                const nextNonce = intentNonce + 1;
+                setIntentNonce(nextNonce);
+                setQuery("");
+                setPage(Math.floor(toEntry.index / pageSize));
+                setSelection({
+                  key: toEntry.node.key,
+                  ...(fromEntry
+                    ? { focusPeer: { peerId: fromEntry.node.thread.id, nonce: nextNonce } }
+                    : {}),
+                });
+              }}
             />
           ) : (
             <div
@@ -288,6 +341,15 @@ export default function SessionGraphPage() {
                 thread={active.thread}
                 threads={threads}
                 review={selection?.review}
+                connectTarget={selection?.connect}
+                focusPeer={selection?.focusPeer}
+                onSelectThread={(threadId) => {
+                  const targetEntry = sources.get(graphKey(active.thread.environmentId, threadId));
+                  if (!targetEntry) return;
+                  setQuery("");
+                  setPage(Math.floor(targetEntry.index / pageSize));
+                  setSelection({ key: targetEntry.node.key });
+                }}
                 onRecords={() => setRevision((value) => value + 1)}
               />
             )}
