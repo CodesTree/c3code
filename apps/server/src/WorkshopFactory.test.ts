@@ -126,6 +126,8 @@ function makeTestEnv(options?: {
     getThreadShell: (threadId: ThreadId) =>
       Effect.succeed({
         id: threadId,
+        worktreePath: isGitRepo ? "/workspace/demo-worktrees/factory" : null,
+        branch: isGitRepo ? "workshop/factory-run-simple-1" : null,
         activeRunId: turnStatus === "running" ? RunId.make(`run-${threadCounter}`) : null,
         latestRunId: RunId.make(`run-${threadCounter}`),
         latestRunCompletedAt: turnStatus === "completed" ? "2026-12-17T00:00:00.000Z" : null,

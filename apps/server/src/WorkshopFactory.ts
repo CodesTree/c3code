@@ -510,8 +510,34 @@ export const make = Effect.gen(function* () {
     let changed = false;
     const nextSteps: WorkshopFactoryStep[] = [];
     let nextStatus: WorkshopFactoryRunStatus = row.status;
+    let nextDelivery = state.delivery;
+
+    const refreshDeliveryFromShell = (shell: {
+      readonly worktreePath: string | null;
+      readonly branch: string | null;
+    }) => {
+      if (!nextDelivery.isGitRepo) return;
+      const resolvedPath = shell.worktreePath ?? nextDelivery.worktreePath;
+      const resolvedBranch = shell.branch ?? nextDelivery.branch;
+      if (resolvedPath !== nextDelivery.worktreePath || resolvedBranch !== nextDelivery.branch) {
+        changed = true;
+        nextDelivery = {
+          ...nextDelivery,
+          worktreePath: resolvedPath,
+          branch: resolvedBranch,
+        };
+      }
+    };
 
     for (const step of state.steps) {
+      if (step.threadId !== null && nextDelivery.isGitRepo && !nextDelivery.worktreePath) {
+        const shellForDelivery = yield* threadManagement
+          .getThreadShell(step.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (shellForDelivery) {
+          refreshDeliveryFromShell(shellForDelivery);
+        }
+      }
       if (step.status !== "running" || step.threadId === null) {
         nextSteps.push(step);
         continue;
@@ -523,6 +549,7 @@ export const make = Effect.gen(function* () {
         nextSteps.push(step);
         continue;
       }
+      refreshDeliveryFromShell(shell);
       if (shell.activeRunId !== null) {
         nextSteps.push(step);
         continue;
@@ -572,7 +599,9 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const nextState: StoredState = changed ? { ...state, steps: nextSteps } : state;
+    const nextState: StoredState = changed
+      ? { ...state, steps: nextSteps, delivery: nextDelivery }
+      : state;
     if (
       changed &&
       nextStatus === "running" &&
@@ -1031,7 +1060,7 @@ export const make = Effect.gen(function* () {
         if (state.delivery.isGitRepo && !state.delivery.worktreePath) {
           nextDelivery = {
             ...state.delivery,
-            worktreePath: launched.projection.thread.worktreePath ?? project.value.workspaceRoot,
+            worktreePath: launched.projection.thread.worktreePath ?? null,
             branch:
               launched.projection.thread.branch ?? `workshop/factory-${sanitizeBranchSlug(row.id)}`,
           };
@@ -1081,6 +1110,9 @@ export const make = Effect.gen(function* () {
     }
 
     if (action.type === "runVerification") {
+      const syncedBeforeVerify = yield* syncRunningSteps(row, state, now);
+      row = syncedBeforeVerify.row;
+      state = syncedBeforeVerify.state;
       const command = (
         action.command === undefined ? state.verificationCommand : action.command
       )?.trim();
@@ -1250,9 +1282,20 @@ export const make = Effect.gen(function* () {
     }
 
     if (action.type === "requestDelivery") {
+      const syncedBeforeRequest = yield* syncRunningSteps(row, state, now);
+      row = syncedBeforeRequest.row;
+      state = syncedBeforeRequest.state;
       if (row.status === "delivered" || row.status === "cancelled") return yield* invalidState;
       if (!isVerificationSatisfied(state)) return yield* verificationBlocked;
-      if (!state.delivery.isGitRepo || !state.delivery.branch || !state.delivery.worktreePath) {
+      const project = yield* projects
+        .getById(ProjectId.make(row.project_id))
+        .pipe(Effect.mapError(() => unavailable));
+      if (
+        !state.delivery.isGitRepo ||
+        !state.delivery.branch ||
+        !state.delivery.worktreePath ||
+        (Option.isSome(project) && state.delivery.worktreePath === project.value.workspaceRoot)
+      ) {
         return yield* gitError;
       }
       const approval: WorkshopFactoryApproval = {
@@ -1304,7 +1347,15 @@ export const make = Effect.gen(function* () {
       );
       if (!pendingDelivery) return yield* stale;
       if (!isVerificationSatisfied(state)) return yield* verificationBlocked;
-      if (!state.delivery.isGitRepo || !state.delivery.worktreePath || !state.delivery.branch) {
+      const project = yield* projects
+        .getById(ProjectId.make(row.project_id))
+        .pipe(Effect.mapError(() => unavailable));
+      if (
+        !state.delivery.isGitRepo ||
+        !state.delivery.worktreePath ||
+        !state.delivery.branch ||
+        (Option.isSome(project) && state.delivery.worktreePath === project.value.workspaceRoot)
+      ) {
         return yield* gitError;
       }
 
