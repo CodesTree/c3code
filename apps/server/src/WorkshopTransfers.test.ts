@@ -79,6 +79,13 @@ it.effect(
         ),
       );
       yield* next(request({ ...prepare, id: "history", content: { kind: "history" } }));
+      const historyRequest = request({ type: "inspect", id: "history" });
+      const original = (yield* next(historyRequest)).detail;
+      assert.isFalse(original?.sourceExpired);
+      yield* sql`UPDATE orchestration_v2_projection_messages SET updated_at='3',payload_json='{"text":"edited"}' WHERE message_id='reply'`;
+      const changed = (yield* next(historyRequest)).detail;
+      assert.isTrue(changed?.sourceExpired);
+      assert.equal(changed?.payload, original?.payload);
       yield* sql`DELETE FROM orchestration_v2_projection_messages`;
       const history = (yield* next(request({ type: "inspect", id: "history" }))).detail?.payload;
       assert.include(history, "original");
@@ -273,6 +280,14 @@ it.effect("snapshots completed tool artifacts with provenance and reports expire
     assert.include(inspected.detail?.payload, "auth.ts");
     assert.notInclude(inspected.detail?.payload, "secret");
 
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET updated_at='2026-01-02T00:00:00Z' WHERE turn_item_id='cmd-1'`;
+    const revised = yield* session({
+      projectId: p,
+      threadId: a,
+      action: { type: "inspect", id: "art-1" },
+    });
+    assert.isTrue(revised.detail?.sourceExpired);
+    assert.equal(revised.detail?.payload, inspected.detail?.payload);
     yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id='cmd-1'`;
     const afterExpire = yield* session({
       projectId: p,

@@ -16,7 +16,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const decodePayload = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isWorkshopError = Schema.is(WorkshopError);
 const ARTIFACT_TYPES = ["command_execution", "dynamic_tool", "file_change", "mcp_tool"] as const;
 
@@ -26,18 +25,6 @@ function provenanceForKind(kind: WorkshopSummary["kind"]): WorkshopProvenance {
   return "reconstructed";
 }
 
-function extractSnapshotIds(payload: unknown, key: "messages" | "artifacts"): string[] {
-  if (!payload || typeof payload !== "object") return [];
-  const entries = (payload as Record<string, unknown>)[key];
-  if (!Array.isArray(entries)) return [];
-  const ids: string[] = [];
-  for (const entry of entries) {
-    if (entry && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string") {
-      ids.push((entry as { id: string }).id);
-    }
-  }
-  return [...new Set(ids)];
-}
 export function authorized(subject: string) {
   return (
     subject === "desktop-bootstrap" ||
@@ -133,22 +120,28 @@ const hasExpiredSources = Effect.fn("WorkshopTransfers.hasExpiredSources")(funct
   payloadJson: string,
 ) {
   if (kind === "note" || kind === "handoff") return false;
-  const parsed = yield* decodePayload(payloadJson).pipe(Effect.orElseSucceed(() => null));
   const sql = yield* SqlClient.SqlClient;
-  if (kind === "artifacts") {
-    const ids = extractSnapshotIds(parsed, "artifacts");
-    if (!ids.length) return false;
-    const [row] = yield* sql<{ count: number }>`
-      SELECT count(*) AS count FROM orchestration_v2_projection_turn_items
-      WHERE thread_id=${sourceThreadId} AND turn_item_id IN ${sql.in(ids)}`;
-    return (row?.count ?? 0) < ids.length;
-  }
-  const ids = extractSnapshotIds(parsed, "messages");
-  if (!ids.length) return false;
-  const [row] = yield* sql<{ count: number }>`
-    SELECT count(*) AS count FROM orchestration_v2_projection_messages
-    WHERE thread_id=${sourceThreadId} AND message_id IN ${sql.in(ids)}`;
-  return (row?.count ?? 0) < ids.length;
+  const [missing] =
+    kind === "artifacts"
+      ? yield* sql`
+        SELECT 1 FROM json_each(${payloadJson}, '$.artifacts') AS captured
+        WHERE NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+          WHERE item.thread_id=${sourceThreadId}
+            AND item.turn_item_id=json_extract(captured.value,'$.id')
+            AND item.updated_at=json_extract(captured.value,'$.version')
+            AND item.status='completed'
+        ) LIMIT 1`
+      : yield* sql`
+        SELECT 1 FROM json_each(${payloadJson}, '$.messages') AS captured
+        WHERE NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages AS message
+          WHERE message.thread_id=${sourceThreadId}
+            AND message.message_id=json_extract(captured.value,'$.id')
+            AND message.updated_at=json_extract(captured.value,'$.version')
+            AND message.streaming=0
+        ) LIMIT 1`;
+  return missing !== undefined;
 });
 
 // Construct once per authenticated socket. Disconnecting invalidates even an unspent review.
