@@ -106,12 +106,33 @@ const Summary = Schema.Struct({
 });
 export type WorkshopSummary = typeof Summary.Type;
 
+export const WorkshopGraphLinkOrigin = Schema.Literals(["transfer", "dropped", "handoff"]);
+export type WorkshopGraphLinkOrigin = typeof WorkshopGraphLinkOrigin.Type;
+
 const GraphLink = Schema.Struct({
   projectId: ProjectId,
   source: ThreadId,
   target: ThreadId,
+  origin: WorkshopGraphLinkOrigin,
+  count: NonNegativeInt,
+  latestAt: Schema.String,
+  latestSummary: Schema.NullOr(Schema.String),
 });
 export type WorkshopGraphLink = typeof GraphLink.Type;
+
+const HeldContextItem = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  origin: WorkshopGraphLinkOrigin,
+  direction: Schema.Literals(["incoming", "outgoing"]),
+  source: ThreadId,
+  target: Schema.NullOr(ThreadId),
+  kind: Schema.String,
+  title: Schema.String,
+  preview: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
+  transferId: Schema.NullOr(Id),
+});
+export type WorkshopHeldContextItem = typeof HeldContextItem.Type;
 
 const PendingReview = Schema.Struct({
   id: Id,
@@ -159,6 +180,7 @@ export const WorkshopResult = Schema.Struct({
   links: Schema.Array(GraphLink),
   pending: Schema.Array(PendingReview),
   globalKnowledge: Schema.Array(GlobalKnowledgeSummary),
+  heldContext: Schema.Array(HeldContextItem),
 });
 export type WorkshopResult = typeof WorkshopResult.Type;
 export class WorkshopError extends Schema.TaggedError<WorkshopError>()("WorkshopError", {

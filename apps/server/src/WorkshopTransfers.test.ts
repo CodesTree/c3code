@@ -184,7 +184,13 @@ it.effect("reports live delivered graph links and pending recovery items in over
     });
 
     const scoped = yield* session({ action: { type: "overview", projectId: p1 } });
-    assert.deepEqual(scoped.links, [{ projectId: p1, source: a, target: b }]);
+    assert.lengthOf(scoped.links, 1);
+    assert.equal(scoped.links[0]?.projectId, p1);
+    assert.equal(scoped.links[0]?.source, a);
+    assert.equal(scoped.links[0]?.target, b);
+    assert.equal(scoped.links[0]?.origin, "transfer");
+    assert.equal(scoped.links[0]?.count, 1);
+    assert.equal(scoped.links[0]?.latestSummary, "forward");
     assert.deepEqual(
       scoped.pending.map((item) => item.id),
       ["t-ba"],
@@ -342,4 +348,120 @@ it.effect("requires fresh review to approve global knowledge and supports revoca
   }).pipe(
     Effect.provide(Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), NodeCrypto.layer)),
   ),
+);
+
+it.effect(
+  "surfaces dropped thread context and agent session handoffs in overview and heldContext while enforcing project isolation",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      for (const pid of ["p1", "p2"])
+        yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at) VALUES(${pid},${pid},'/p','[]','','')`;
+      for (const [tid, pid, title] of [
+        ["a", "p1", "Research thread"],
+        ["b", "p1", "Implementation thread"],
+        ["c", "p2", "Other project thread"],
+      ] as const)
+        yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json) VALUES(${tid},${pid},${title},'codex','default','default','','','{}')`;
+
+      // User drops thread 'a' (same project) and thread 'c' (other project) into thread 'b'.
+      const dropPayload = JSON.stringify({
+        text: "Continue using the findings from Research thread",
+        context: {
+          version: 1,
+          records: [
+            {
+              version: 1,
+              contextId: "thread_a",
+              kind: "thread",
+              environmentId: "env-1",
+              threadId: "a",
+              title: "Research thread",
+              label: "Research thread",
+            },
+            {
+              version: 1,
+              contextId: "thread_c",
+              kind: "thread",
+              environmentId: "env-1",
+              threadId: "c",
+              title: "Other project thread",
+              label: "Other project thread",
+            },
+          ],
+        },
+      });
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES('m-drop','b','user',0,'2026-12-17T01:00:00Z','2026-12-17T01:00:00Z',${dropPayload})`;
+
+      // Native agent session handoff from 'b' -> 'a' (merge_back with portable summary), plus failed and self-handoff rows that must be ignored.
+      yield* sql`INSERT INTO orchestration_v2_projection_context_handoffs(context_handoff_id,thread_id,target_run_id,to_provider_thread_id,strategy,status,updated_at,payload_json)
+        VALUES('h-1','a','run-1','pt-1','full_thread_summary','ready','2026-12-17T01:05:00Z',${JSON.stringify(
+          {
+            strategy: "full_thread_summary",
+            summaryText: "Implemented API route and verified unit tests.",
+          },
+        )})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_context_transfers(context_transfer_id,source_thread_id,target_thread_id,target_run_id,type,status,updated_at,payload_json)
+        VALUES
+          ('ct-1','b','a','run-1','merge_back','consumed','2026-12-17T01:05:00Z',${JSON.stringify({
+            resolution: { strategy: "portable_context", contextHandoffId: "h-1" },
+          })}),
+          ('ct-failed','a','b','run-2','fork','failed','2026-12-17T01:06:00Z','{}'),
+          ('ct-self','a','a','run-3','provider_handoff','consumed','2026-12-17T01:07:00Z','{}')`;
+
+      const p1 = ProjectId.make("p1");
+      const a = ThreadId.make("a");
+      const b = ThreadId.make("b");
+      const session = yield* WorkshopTransfers.make;
+
+      const overview = yield* session({ action: { type: "overview", projectId: p1 } });
+      assert.lengthOf(overview.links, 2);
+
+      const handoffLink = overview.links.find((l) => l.origin === "handoff");
+      assert.isDefined(handoffLink);
+      assert.equal(handoffLink?.source, b);
+      assert.equal(handoffLink?.target, a);
+      assert.equal(handoffLink?.count, 1);
+      assert.include(handoffLink?.latestSummary ?? "", "Implemented API route");
+
+      const droppedLink = overview.links.find((l) => l.origin === "dropped");
+      assert.isDefined(droppedLink);
+      assert.equal(droppedLink?.source, a);
+      assert.equal(droppedLink?.target, b);
+      assert.equal(droppedLink?.count, 1);
+      assert.include(droppedLink?.latestSummary ?? "", "Continue using the findings");
+
+      // Thread 'b' holds dropped context from 'a' (incoming) and shared merge_back handoff to 'a' (outgoing), never 'c'.
+      const listB = yield* session({ projectId: p1, threadId: b, action: { type: "list" } });
+      assert.lengthOf(listB.heldContext, 2);
+      const incomingB = listB.heldContext.find((item) => item.direction === "incoming");
+      assert.equal(incomingB?.origin, "dropped");
+      assert.equal(incomingB?.source, a);
+      assert.equal(incomingB?.target, b);
+      assert.include(incomingB?.preview ?? "", "Continue using the findings");
+
+      const outgoingB = listB.heldContext.find((item) => item.direction === "outgoing");
+      assert.equal(outgoingB?.origin, "handoff");
+      assert.equal(outgoingB?.source, b);
+      assert.equal(outgoingB?.target, a);
+      assert.include(outgoingB?.preview ?? "", "Implemented API route");
+
+      // Thread 'a' holds merge_back handoff from 'b' (incoming) and shared dropped context to 'b' (outgoing).
+      const listA = yield* session({ projectId: p1, threadId: a, action: { type: "list" } });
+      assert.lengthOf(listA.heldContext, 2);
+      assert.equal(
+        listA.heldContext.find((item) => item.direction === "incoming")?.origin,
+        "handoff",
+      );
+      assert.equal(
+        listA.heldContext.find((item) => item.direction === "outgoing")?.origin,
+        "dropped",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), NodeCrypto.layer),
+      ),
+    ),
 );

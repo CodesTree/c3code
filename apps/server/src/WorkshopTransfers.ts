@@ -1,7 +1,12 @@
 import {
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
   WorkshopError,
   type WorkshopGlobalKnowledgeSummary,
   type WorkshopGraphLink,
+  type WorkshopGraphLinkOrigin,
+  type WorkshopHeldContextItem,
   type WorkshopPendingReview,
   type WorkshopProvenance,
   type WorkshopRequest,
@@ -173,26 +178,114 @@ export const make = Effect.gen(function* () {
   const transact = Effect.fn("WorkshopTransfers.transact")(function* (request: WorkshopRequest) {
     if (!("threadId" in request)) {
       if (request.action.type === "overview") {
-        const scope = request.action.projectId
-          ? sql`AND w.project_id = ${request.action.projectId}`
-          : sql``;
-        const links = yield* sql<WorkshopGraphLink>`
-          SELECT DISTINCT w.project_id AS projectId, w.source, w.target
+        const projectFilter = request.action.projectId;
+        const scopeW = projectFilter ? sql`AND w.project_id = ${projectFilter}` : sql``;
+        const scopeT = projectFilter ? sql`AND t.project_id = ${projectFilter}` : sql``;
+        interface RawLinkRow {
+          readonly projectId: ProjectId;
+          readonly source: ThreadId;
+          readonly target: ThreadId;
+          readonly at: string;
+          readonly summary: string | null;
+        }
+        const transferRows = yield* sql<RawLinkRow>`
+          SELECT w.project_id AS projectId, w.source, w.target,
+            coalesce(w.decided_at, w.created_at) AS at,
+            w.reason AS summary
           FROM workshop_transfers w
           JOIN projection_projects p ON p.project_id = w.project_id
           JOIN orchestration_v2_projection_threads s ON s.thread_id = w.source AND s.project_id = w.project_id
           JOIN orchestration_v2_projection_threads t ON t.thread_id = w.target AND t.project_id = w.project_id
-          WHERE w.status = 'delivered' AND w.target IS NOT NULL ${scope}
+          WHERE w.status = 'delivered' AND w.target IS NOT NULL ${scopeW}
             AND p.archived_at IS NULL AND p.deleted_at IS NULL
             AND s.archived_at IS NULL AND s.deleted_at IS NULL
             AND t.archived_at IS NULL AND t.deleted_at IS NULL
-          ORDER BY w.decided_at DESC LIMIT 200`;
+          ORDER BY at DESC LIMIT 200`;
+        const droppedRows = yield* sql<RawLinkRow>`
+          SELECT t.project_id AS projectId, s.thread_id AS source, t.thread_id AS target,
+            m.created_at AS at,
+            substr(coalesce(nullif(trim(json_extract(m.payload_json, '$.text')), ''), json_extract(rec.value, '$.title'), json_extract(rec.value, '$.label'), ''), 1, 160) AS summary
+          FROM orchestration_v2_projection_messages m
+          JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
+          JOIN projection_projects p ON p.project_id = t.project_id
+          JOIN json_each(m.payload_json, '$.context.records') AS rec
+          JOIN orchestration_v2_projection_threads s
+            ON s.thread_id = json_extract(rec.value, '$.threadId')
+            AND s.project_id = t.project_id
+          WHERE m.role = 'user' AND m.streaming = 0
+            AND json_type(m.payload_json, '$.context.records') = 'array'
+            AND json_extract(rec.value, '$.kind') = 'thread'
+            AND s.thread_id <> t.thread_id ${scopeT}
+            AND p.archived_at IS NULL AND p.deleted_at IS NULL
+            AND s.archived_at IS NULL AND s.deleted_at IS NULL
+            AND t.archived_at IS NULL AND t.deleted_at IS NULL
+          ORDER BY m.created_at DESC LIMIT 200`;
+        const handoffRows = yield* sql<RawLinkRow>`
+          SELECT t.project_id AS projectId, s.thread_id AS source, t.thread_id AS target,
+            ct.updated_at AS at,
+            substr(coalesce(nullif(trim(json_extract(h.payload_json, '$.summaryText')), ''), ct.type), 1, 160) AS summary
+          FROM orchestration_v2_projection_context_transfers ct
+          JOIN orchestration_v2_projection_threads s ON s.thread_id = ct.source_thread_id
+          JOIN orchestration_v2_projection_threads t ON t.thread_id = ct.target_thread_id AND t.project_id = s.project_id
+          JOIN projection_projects p ON p.project_id = t.project_id
+          LEFT JOIN orchestration_v2_projection_context_handoffs h
+            ON h.context_handoff_id = json_extract(ct.payload_json, '$.resolution.contextHandoffId')
+          WHERE ct.source_thread_id <> ct.target_thread_id
+            AND ct.status NOT IN ('failed', 'superseded') ${scopeT}
+            AND p.archived_at IS NULL AND p.deleted_at IS NULL
+            AND s.archived_at IS NULL AND s.deleted_at IS NULL
+            AND t.archived_at IS NULL AND t.deleted_at IS NULL
+          ORDER BY ct.updated_at DESC LIMIT 200`;
+
+        const aggregated = new Map<
+          string,
+          {
+            projectId: ProjectId;
+            source: ThreadId;
+            target: ThreadId;
+            origin: WorkshopGraphLinkOrigin;
+            count: number;
+            latestAt: string;
+            latestSummary: string | null;
+          }
+        >();
+        const collectLinks = (rows: ReadonlyArray<RawLinkRow>, origin: WorkshopGraphLinkOrigin) => {
+          for (const row of rows) {
+            const key = JSON.stringify([origin, row.projectId, row.source, row.target]);
+            const existing = aggregated.get(key);
+            if (existing) {
+              existing.count += 1;
+            } else {
+              aggregated.set(key, {
+                projectId: row.projectId,
+                source: row.source,
+                target: row.target,
+                origin,
+                count: 1,
+                latestAt: row.at,
+                latestSummary: row.summary && row.summary.trim() ? row.summary.trim() : null,
+              });
+            }
+          }
+        };
+        collectLinks(transferRows, "transfer");
+        collectLinks(droppedRows, "dropped");
+        collectLinks(handoffRows, "handoff");
+
+        const links: WorkshopGraphLink[] = [...aggregated.values()]
+          .toSorted((a, b) => b.latestAt.localeCompare(a.latestAt))
+          .slice(0, 200)
+          .map((item) => ({
+            ...item,
+            count: NonNegativeInt.make(item.count),
+          }));
+
         const pending = yield* sql<WorkshopPendingReview>`
           SELECT w.id, w.project_id AS projectId, w.source, w.target, w.kind, w.reason, w.created_at AS createdAt
           FROM workshop_transfers w
           JOIN projection_projects p ON p.project_id = w.project_id
           JOIN orchestration_v2_projection_threads s ON s.thread_id = w.source AND s.project_id = w.project_id
-          WHERE w.status = 'pending' ${scope}
+          WHERE w.status = 'pending' ${scopeW}
             AND p.archived_at IS NULL AND p.deleted_at IS NULL
             AND s.archived_at IS NULL AND s.deleted_at IS NULL
             AND (w.target IS NULL OR EXISTS(
@@ -209,6 +302,7 @@ export const make = Effect.gen(function* () {
           links,
           pending,
           globalKnowledge: [],
+          heldContext: [],
         } satisfies WorkshopResult;
       }
 
@@ -280,6 +374,7 @@ export const make = Effect.gen(function* () {
         links: [],
         pending: [],
         globalKnowledge,
+        heldContext: [],
       } satisfies WorkshopResult;
     }
     const { projectId, threadId, action } = request;
@@ -375,6 +470,101 @@ export const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_turn_items
       WHERE thread_id=${threadId} AND status='completed' AND type IN ${sql.in(ARTIFACT_TYPES)}
       ORDER BY ordinal DESC, turn_item_id DESC LIMIT 100`;
+    const droppedContextRows = yield* sql<{
+      readonly messageId: string;
+      readonly source: ThreadId;
+      readonly target: ThreadId;
+      readonly title: string | null;
+      readonly preview: string | null;
+      readonly createdAt: string;
+    }>`
+      SELECT m.message_id AS messageId, s.thread_id AS source, t.thread_id AS target,
+        coalesce(json_extract(rec.value, '$.title'), json_extract(rec.value, '$.label'), s.title) AS title,
+        substr(nullif(trim(json_extract(m.payload_json, '$.text')), ''), 1, 240) AS preview,
+        m.created_at AS createdAt
+      FROM orchestration_v2_projection_messages m
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id AND t.project_id = ${projectId}
+      JOIN json_each(m.payload_json, '$.context.records') AS rec
+      JOIN orchestration_v2_projection_threads s
+        ON s.thread_id = json_extract(rec.value, '$.threadId')
+        AND s.project_id = ${projectId}
+      WHERE m.role = 'user' AND m.streaming = 0
+        AND json_type(m.payload_json, '$.context.records') = 'array'
+        AND json_extract(rec.value, '$.kind') = 'thread'
+        AND s.thread_id <> t.thread_id
+        AND (t.thread_id = ${threadId} OR s.thread_id = ${threadId})
+        AND s.archived_at IS NULL AND s.deleted_at IS NULL
+        AND t.archived_at IS NULL AND t.deleted_at IS NULL
+      ORDER BY m.created_at DESC LIMIT 100`;
+    const handoffContextRows = yield* sql<{
+      readonly id: string;
+      readonly source: ThreadId;
+      readonly target: ThreadId;
+      readonly kind: string;
+      readonly strategy: string | null;
+      readonly preview: string | null;
+      readonly createdAt: string;
+    }>`
+      SELECT ct.context_transfer_id AS id, s.thread_id AS source, t.thread_id AS target,
+        ct.type AS kind,
+        coalesce(json_extract(h.payload_json, '$.strategy'), json_extract(ct.payload_json, '$.resolution.strategy')) AS strategy,
+        substr(nullif(trim(json_extract(h.payload_json, '$.summaryText')), ''), 1, 240) AS preview,
+        ct.updated_at AS createdAt
+      FROM orchestration_v2_projection_context_transfers ct
+      JOIN orchestration_v2_projection_threads s ON s.thread_id = ct.source_thread_id AND s.project_id = ${projectId}
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = ct.target_thread_id AND t.project_id = ${projectId}
+      LEFT JOIN orchestration_v2_projection_context_handoffs h
+        ON h.context_handoff_id = json_extract(ct.payload_json, '$.resolution.contextHandoffId')
+      WHERE ct.source_thread_id <> ct.target_thread_id
+        AND ct.status NOT IN ('failed', 'superseded')
+        AND (ct.target_thread_id = ${threadId} OR ct.source_thread_id = ${threadId})
+        AND s.archived_at IS NULL AND s.deleted_at IS NULL
+        AND t.archived_at IS NULL AND t.deleted_at IS NULL
+      ORDER BY ct.updated_at DESC LIMIT 100`;
+
+    const heldContext: WorkshopHeldContextItem[] = [
+      ...records
+        .filter((row) => row.status === "delivered")
+        .map((row) => ({
+          id: `transfer:${row.id}`.slice(0, 200),
+          origin: "transfer" as const,
+          direction: (row.source === threadId ? "outgoing" : "incoming") as "incoming" | "outgoing",
+          source: row.source,
+          target: row.target,
+          kind: row.kind,
+          title: row.reason,
+          preview: null,
+          createdAt: row.decidedAt ?? row.createdAt,
+          transferId: row.id,
+        })),
+      ...droppedContextRows.map((row) => ({
+        id: `dropped:${row.messageId}:${row.source}`.slice(0, 200),
+        origin: "dropped" as const,
+        direction: (row.target === threadId ? "incoming" : "outgoing") as "incoming" | "outgoing",
+        source: row.source,
+        target: row.target,
+        kind: "dropped_thread",
+        title: row.title && row.title.trim() ? row.title.trim() : row.source,
+        preview: row.preview,
+        createdAt: row.createdAt,
+        transferId: null,
+      })),
+      ...handoffContextRows.map((row) => ({
+        id: `handoff:${row.id}`.slice(0, 200),
+        origin: "handoff" as const,
+        direction: (row.target === threadId ? "incoming" : "outgoing") as "incoming" | "outgoing",
+        source: row.source,
+        target: row.target,
+        kind: row.kind,
+        title: row.strategy ? `${row.kind} (${row.strategy})` : row.kind,
+        preview: row.preview,
+        createdAt: row.createdAt,
+        transferId: null,
+      })),
+    ]
+      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 100);
+
     return {
       records,
       detail,
@@ -383,6 +573,7 @@ export const make = Effect.gen(function* () {
       links: [],
       pending: [],
       globalKnowledge: [],
+      heldContext,
     } satisfies WorkshopResult;
   });
   return (request: WorkshopRequest) =>
