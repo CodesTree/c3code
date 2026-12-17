@@ -54,7 +54,7 @@ import {
   WorkflowRequestError,
   WorkshopAgentsError,
   WorkshopError,
-  WorkshopFactoryError,
+  WorkshopFactoryV2Error,
   AuthSessionId,
   ClientConnectionMethod,
   ClientDeviceType,
@@ -167,9 +167,9 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as ProcessRunner from "./processRunner.ts";
-import * as WorkshopFactory from "./WorkshopFactory.ts";
 import * as WorkshopTransfers from "./WorkshopTransfers.ts";
 import * as WorkshopAgentsService from "./workshop/WorkshopAgentsService.ts";
+import * as WorkshopFactoryService from "./workshop/WorkshopFactoryService.ts";
 import { isWorkshopHostAuthorized } from "./workshop/workshopAuth.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2127,8 +2127,8 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workshopAgents = yield* WorkshopAgentsService.WorkshopAgentsService;
+      const workshopFactory = yield* WorkshopFactoryService.WorkshopFactoryService;
       const workshopTransfer = yield* WorkshopTransfers.make;
-      const workshopFactory = yield* WorkshopFactory.make;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -3246,9 +3246,9 @@ export const layerWsRpc = (
             ? workshopTransfer(input)
             : Effect.fail(new WorkshopError({ reason: "denied" })),
         [WS_METHODS.workshopFactory]: (input) =>
-          WorkshopTransfers.authorized(currentSession.subject)
-            ? workshopFactory(input)
-            : Effect.fail(new WorkshopFactoryError({ reason: "denied" })),
+          isWorkshopHostAuthorized(currentSession.subject)
+            ? workshopFactory.handle(input)
+            : Effect.fail(new WorkshopFactoryV2Error({ reason: "denied" })),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
@@ -4843,9 +4843,10 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const workshopAgents = yield* WorkshopAgentsService.WorkshopAgentsService;
+    const workshopFactory = yield* WorkshopFactoryService.WorkshopFactoryService;
     const sql = yield* SqlClient.SqlClient;
     yield* workshopAgents.ensureStarterAgents.pipe(Effect.ignore);
-    yield* WorkshopFactory.reconcileInterruptedOnStartup().pipe(Effect.orElseSucceed(() => 0));
+    yield* workshopFactory.reconcileInterruptedOnStartup.pipe(Effect.orElseSucceed(() => 0));
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -5022,4 +5023,12 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide(Layer.merge(NpmRelease.layer, WorkshopAgentsService.layer)));
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      NpmRelease.layer,
+      WorkshopAgentsService.layer,
+      WorkshopFactoryService.layer.pipe(Layer.provide(WorkshopAgentsService.layer)),
+    ),
+  ),
+);

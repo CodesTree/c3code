@@ -2101,7 +2101,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:software-factory",
-      searchTerms: ["workshop", "factory", "autonomous", "workflow", "interview"],
+      searchTerms: ["workshop", "factory", "agents", "foreman", "group chat", "dashboard"],
       title: gt`Software factory`,
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
       run: async () => {

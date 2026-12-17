@@ -477,9 +477,9 @@ import {
   WorkshopAgentsRequest,
   WorkshopAgentsResult,
   WorkshopError,
-  WorkshopFactoryError,
-  WorkshopFactoryRequest,
-  WorkshopFactoryResult,
+  WorkshopFactoryV2Error,
+  WorkshopFactoryV2Request,
+  WorkshopFactoryV2Result,
   WorkshopRequest,
   WorkshopResult,
 } from "./workshop.ts";
@@ -2580,9 +2580,9 @@ const WsWorkshopTransferRpc = Rpc.make(WS_METHODS.workshopTransfer, {
 });
 
 const WsWorkshopFactoryRpc = Rpc.make(WS_METHODS.workshopFactory, {
-  payload: WorkshopFactoryRequest,
-  success: WorkshopFactoryResult,
-  error: Schema.Union([WorkshopFactoryError, EnvironmentAuthorizationError]),
+  payload: WorkshopFactoryV2Request,
+  success: WorkshopFactoryV2Result,
+  error: Schema.Union([WorkshopFactoryV2Error, EnvironmentAuthorizationError]),
 });
 
 const WsWorkflowsSubscribeRpc = Rpc.make(WS_METHODS.workflowsSubscribe, {

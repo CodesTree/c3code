@@ -351,7 +351,7 @@ function WorkshopRow() {
           <SettingsRow
             title={gt`Software factory`}
             devicePreference
-            description={gt`Run interview-first, same-engine factory workflows with approvals and local delivery on this host.`}
+            description={gt`Manage reusable agent profiles, coordinate in a Foreman-led Group Chat, and track sessions, spend, and pause gates per project.`}
             control={
               <Switch
                 checked={settings.workshopFactoryEnabled}
