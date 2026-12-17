@@ -30,6 +30,75 @@ function provenanceForKind(kind: WorkshopSummary["kind"]): WorkshopProvenance {
   return "reconstructed";
 }
 
+function trimSnippet(value: string, max = 220): string {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  if (normalized.length <= max) return normalized;
+  return `${normalized.slice(0, max - 1).trimEnd()}…`;
+}
+
+function summarizeTransferPayload(
+  kind: WorkshopSummary["kind"],
+  payloadJson: string,
+): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payloadJson);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const record = parsed as Record<string, unknown>;
+  if (kind === "note") {
+    return typeof record.text === "string" && record.text.trim() ? trimSnippet(record.text) : null;
+  }
+  if (kind === "handoff") {
+    const parts: string[] = [];
+    if (typeof record.objective === "string" && record.objective.trim()) {
+      parts.push(record.objective.trim());
+    }
+    if (typeof record.decisions === "string" && record.decisions.trim()) {
+      parts.push(`Decisions: ${record.decisions.trim()}`);
+    }
+    if (typeof record.findings === "string" && record.findings.trim()) {
+      parts.push(`Findings: ${record.findings.trim()}`);
+    }
+    return parts.length > 0 ? trimSnippet(parts.join(" · ")) : null;
+  }
+  if (kind === "artifacts") {
+    const items = Array.isArray(record.artifacts) ? record.artifacts : [];
+    const titles = items
+      .map((item) => {
+        if (!item || typeof item !== "object") return "";
+        const entry = item as Record<string, unknown>;
+        return typeof entry.title === "string"
+          ? entry.title
+          : typeof entry.toolName === "string"
+            ? entry.toolName
+            : typeof entry.fileName === "string"
+              ? entry.fileName
+              : typeof entry.type === "string"
+                ? entry.type
+                : "";
+      })
+      .filter((title) => title.trim().length > 0);
+    if (items.length === 0) return null;
+    const label = items.length === 1 ? "1 artifact" : `${items.length} artifacts`;
+    return titles.length > 0 ? trimSnippet(`${label}: ${titles.slice(0, 3).join(", ")}`) : label;
+  }
+  const messages = Array.isArray(record.messages) ? record.messages : [];
+  const texts = messages
+    .map((item) => {
+      if (!item || typeof item !== "object") return "";
+      const entry = item as Record<string, unknown>;
+      return typeof entry.text === "string" ? entry.text.trim() : "";
+    })
+    .filter((text) => text.length > 0);
+  if (messages.length === 0) return null;
+  const countLabel = messages.length === 1 ? "1 message" : `${messages.length} messages`;
+  const latestText = texts.at(-1);
+  return latestText ? trimSnippet(`${countLabel} · ${latestText}`) : countLabel;
+}
+
 export function authorized(subject: string) {
   return (
     subject === "desktop-bootstrap" ||
@@ -470,13 +539,16 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-    const records = yield* sql<WorkshopSummary>`
-      SELECT id,source,target,reason,kind,event_id AS eventId,status,created_at AS createdAt,decided_at AS decidedAt
+    const recordRows = yield* sql<WorkshopSummary & { readonly payload: string }>`
+      SELECT id,source,target,reason,kind,event_id AS eventId,status,created_at AS createdAt,decided_at AS decidedAt,payload
       FROM workshop_transfers WHERE project_id=${projectId}
       AND (source=${threadId} OR (status='delivered' AND (target=${threadId} OR target IS NULL)
         AND EXISTS(SELECT 1 FROM orchestration_v2_projection_threads t WHERE t.thread_id=workshop_transfers.source
           AND t.project_id=${projectId} AND t.deleted_at IS NULL AND t.archived_at IS NULL)))
       ORDER BY status='pending' DESC, created_at DESC LIMIT 100`;
+    const records: WorkshopSummary[] = recordRows.map(
+      ({ payload: _payload, ...summary }) => summary,
+    );
     const messages = yield* sql<
       WorkshopResult["messages"][number]
     >`SELECT message_id AS id,role,substr(json_extract(payload_json,'$.text'),1,120) AS preview
@@ -565,7 +637,7 @@ export const make = Effect.gen(function* () {
       ORDER BY m.created_at DESC LIMIT 100`;
 
     const heldContext: WorkshopHeldContextItem[] = [
-      ...records
+      ...recordRows
         .filter((row) => row.status === "delivered")
         .map((row) => ({
           id: `transfer:${row.id}`.slice(0, 200),
@@ -575,7 +647,7 @@ export const make = Effect.gen(function* () {
           target: row.target,
           kind: row.kind,
           title: row.reason,
-          preview: null,
+          preview: summarizeTransferPayload(row.kind, row.payload),
           createdAt: row.decidedAt ?? row.createdAt,
           transferId: row.id,
         })),
