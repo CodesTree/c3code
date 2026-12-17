@@ -1,6 +1,6 @@
 # C3 Code Workshop — Software Factory & Session Graph Spec (V2)
 
-> **Status:** Drafted from confirmed product intent (supersedes the legacy 57-directive V1 spec).
+> **Status:** Approved (supersedes the legacy 57-directive V1 spec).
 
 ## 1. Objective & Philosophy
 
@@ -36,7 +36,7 @@ The workspace has **three tabs** per project:
 Each agent profile runs natively on top of C3 Code's existing coding engines and consists of:
 
 - **Scope & Identity:** `user` (global across projects) or `project` (bound to one project), display name, short role description, and active/inactive toggle.
-- **Predefined Provider & Model:** Chosen explicitly by the user in the profile (`providerInstanceId`, `model`, optional model options). Different agents in the same Group Chat may use different predefined models. **Never silently fall back** to another provider, model, or paid API.
+- **Predefined Provider & Model:** Chosen explicitly by the user in the profile (`providerInstanceId`, `model`, optional model options). Unassigned starter or custom agents cannot run until the user picks a provider/model (surfaced via a compact inline prompt on the agent/roster bar—zero silent defaults). Different agents in the same Group Chat may use different predefined models. **Never silently fall back** to another provider, model, or paid API.
 - **`SOUL.md`:** Persona, operating principles, quality bar, and hard role boundaries.
 - **Persistent Memory (`USER.md` / `MEMORY.md`):** Durable preferences and learned facts. Project memory is strictly isolated per project and never leaks across projects.
 - **Progressive-Disclosure `SKILL.md`s:** Agents see a compact skill index (name + description via frontmatter) and load full `SKILL.md` bodies on demand rather than stuffing every skill into every turn. Reuse C3 Code's native `SKILL.md` conventions (`apps/server/src/provider/Drivers/skillFrontmatter.ts`).
@@ -59,7 +59,7 @@ Five starter agents ship ready to customize (each editable or clonable like any 
 
 Once the user gives the Foreman a goal in a project Group Chat:
 
-1. **Hands-off by default:** The Task Evaluator checks whether orchestration is warranted. The Foreman delegates work to suitable project agents (or spawns an ephemeral general sub-agent when none fits), launches concurrent coding sessions in isolated Git worktrees, lets agents coordinate in Group Chat, runs Code Readability & Simplifier review and deterministic checks, and distills key updates and outputs into the Dashboard Inbox.
+1. **Hands-off by default:** The Foreman judges whether a Group Chat goal looks multi-step and consults **Task Evaluator / Project Manager** when orchestration may be warranted (avoiding unnecessary evaluator roundtrips on clearly single-step asks). The Foreman then delegates work to suitable project agents (or spawns an ephemeral general sub-agent when none fits), launches concurrent coding sessions in isolated Git worktrees, lets agents coordinate in Group Chat, runs Code Readability & Simplifier review and deterministic checks, and distills key updates and outputs into the Dashboard Inbox.
 2. **Hard server-enforced pause gates** (enforced by server services and RPC authorization—never prompt-only). Affected work pauses and creates an actionable Dashboard Inbox item **only** for:
    - **External or irreversible actions:** `git push`, merging into the user's target branch, deploying, or destructive operations.
    - **Budget or loop limits:** Exceeding configured spend/token caps, max retries, or bounded agent-to-agent turn limits (prevents runaway loops).
@@ -196,7 +196,7 @@ Every phase leaves C3 Code working, verified, and free of legacy bloat:
 ### Phase 2 — Live Group Chat, Pure-Orchestrator Foreman & Hands-Off Execution
 
 - Per-project **Group Chat** tab where users add/remove agents and talk directly to the Foreman to kick off work.
-- Foreman orchestration runtime: invokes Task Evaluator to assess whether orchestration is needed, delegates to suitable project agents (or spawns an ephemeral general sub-agent when none fits), runs coding sessions in isolated Git worktrees, routes changes through **Code Readability & Simplifier**, and tracks every opened session under its owning agent's dropdown.
+- Foreman orchestration runtime: judges whether a goal requires multi-step coordination, consults Task Evaluator when warranted, delegates to suitable project agents (or spawns an ephemeral general sub-agent when none fits), runs coding sessions in isolated Git worktrees, routes changes through **Code Readability & Simplifier**, and tracks every opened session under its owning agent's dropdown.
 - Server-enforced pause gates (push/merge/destructive ops, spend/loop limits, product decisions, crash-recovery confirmation) with zero silent provider fallback.
 
 ### Phase 3 — Per-Project Dashboard, Spend Tracking & Distilled Inbox
@@ -240,7 +240,7 @@ Explicitly excluded from V2 so scope stays sharp:
 
 ---
 
-## 9. Open Questions (Resolve Before Phase 1 Implementation)
+## 9. Resolved Decisions
 
-1. **Starter agent model assignment on first launch:** When a starter agent has no model assigned yet, should `/factory` show a one-line prompt on the agent/roster bar to pick a provider/model before it can run (recommended — zero silent defaults), or let the user set a single default model preference that pre-fills unassigned starter profiles?
-2. **Task Evaluator flow:** Should the Foreman always consult **Task Evaluator / Project Manager** first on new Group Chat goals (allowing it to say "no orchestration needed — run a single general/specialist session"), or only when the Foreman considers the task multi-step?
+1. **Starter agent models on first launch:** Every starter and custom agent requires the user to explicitly pick its provider/model before it can run (inline prompt on the agent/roster bar; zero silent defaults).
+2. **Task Evaluator invocation:** The Foreman judges whether a new Group Chat goal appears multi-step and consults **Task Evaluator / Project Manager** when orchestration may be warranted, keeping simple tasks fast.
