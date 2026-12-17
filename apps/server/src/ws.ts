@@ -4844,6 +4844,7 @@ export const layer = Layer.unwrap(
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const workshopAgents = yield* WorkshopAgentsService.WorkshopAgentsService;
     const workshopFactory = yield* WorkshopFactoryService.WorkshopFactoryService;
+    const workshopSessionGraph = yield* WorkshopSessionGraph.WorkshopSessionGraph;
     const sql = yield* SqlClient.SqlClient;
     yield* workshopAgents.ensureStarterAgents.pipe(Effect.ignore);
     yield* workshopFactory.reconcileInterruptedOnStartup.pipe(Effect.orElseSucceed(() => 0));
@@ -4948,7 +4949,14 @@ export const layer = Layer.unwrap(
                   providerMaintenanceRunner,
                 ),
               ),
-              Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(NpmRelease.NpmRelease, npmRelease),
+                  Layer.succeed(WorkshopAgentsService.WorkshopAgentsService, workshopAgents),
+                  Layer.succeed(WorkshopFactoryService.WorkshopFactoryService, workshopFactory),
+                  Layer.succeed(WorkshopSessionGraph.WorkshopSessionGraph, workshopSessionGraph),
+                ),
+              ),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),

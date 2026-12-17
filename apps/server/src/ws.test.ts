@@ -190,6 +190,9 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
+import * as WorkshopAgentsService from "./workshop/WorkshopAgentsService.ts";
+import * as WorkshopFactoryService from "./workshop/WorkshopFactoryService.ts";
+import * as WorkshopSessionGraph from "./workshop/WorkshopSessionGraph.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
@@ -1687,6 +1690,9 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
   Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
   Layer.mock(NpmRelease.NpmRelease)({}),
+  Layer.mock(WorkshopAgentsService.WorkshopAgentsService)({}),
+  Layer.mock(WorkshopFactoryService.WorkshopFactoryService)({}),
+  Layer.mock(WorkshopSessionGraph.WorkshopSessionGraph)({}),
   Layer.mock(SessionStore.SessionStore)({ cookieName: "config-test", legacyCookieName: undefined }),
   Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),
   Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
