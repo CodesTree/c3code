@@ -1,786 +1,246 @@
-# Personal Development Workshop — Master Implementation Directive
+# C3 Code Workshop — Software Factory & Session Graph Spec (V2)
 
-## 1. Role and objective
+> **Status:** Drafted from confirmed product intent (supersedes the legacy 57-directive V1 spec).
 
-Act as a senior software architect, AI systems engineer, harness engineer, product designer and full-stack developer.
+## 1. Objective & Philosophy
 
-Transform my existing fork of T3 Code into a personal development workshop by extending its existing capabilities with:
+Extend C3 Code with two clean, low-friction capabilities while leaving C3 Code's everyday coding UI and sidebar untouched:
 
-1. An interactive, graph-based coding session environment.
-2. A complexity-adaptive, skill-driven autonomous software factory.
-3. Shared infrastructure for durable execution, engineering governance, context management, verification and observability.
+1. **Software Factory (unified AI Agent Manager)** — Create and tune reusable Hermes-inspired agent profiles, drop them into a live per-project **Group Chat** led by a pure-orchestrator **Foreman**, let work run hands-off in isolated Git worktrees, and monitor session status, spend, and distilled updates from a per-project **Dashboard**.
+2. **Session Graph** — A clean, auto-wired live visual map showing how sessions (both Factory agent sessions and normal C3 Code sessions) are working together on a project.
 
-The objective is not to rebuild T3 Code or create another standalone coding agent. T3 Code is the foundation of this product, and I already like its existing developer experience.
+**Design principle — less is more:**
 
-Preserve what works. Extend rather than replace. Reuse rather than duplicate.
+- Minimal word junk, zero upfront form wizards, zero step-by-step babysitting.
+- Automate by default; interrupt the user only when an action is external, irreversible, over budget/loop limits, or genuinely requires a product decision.
+- Reuse native C3 Code primitives (threads, worktrees, providers, usage tracking, `WorkflowThreadPane`, SQLite, Effect services) rather than building parallel machinery.
 
-The requirements in this directive represent approved product decisions. Implementation details that have not been established must be investigated, proposed and validated rather than invented.
+---
 
-## 2. Mandatory engineering behaviour
+## 2. Product Model
 
-Before writing production code, thoroughly inspect the existing repository and understand its architecture, conventions, dependencies, session lifecycle, provider integrations, persistence mechanisms, frontend components, IPC or communication mechanisms, testing infrastructure and extension opportunities.
+### 2.1 Software Factory / AI Agent Manager (`/factory`)
 
-Do not assume the repository structure or implementation details based on generic knowledge of T3 Code.
+Software Factory and AI Agent Manager are **one unified per-project workspace** behind the existing Labs toggles (`workshopEnabled` + `workshopFactoryEnabled`), keeping the default C3 Code sidebar clean and untouched.
 
-Follow these principles:
+The workspace has **three tabs** per project:
 
-- Investigate before implementing.
-- Plan before building, but avoid unnecessary overplanning.
-- Prioritize decisions according to the likelihood and cost of rework.
-- Prefer visual diagrams, mockups and concrete evidence when communicating architectural decisions.
-- Investigate root causes instead of applying superficial fixes.
-- Avoid unnecessary abstractions, dependencies, services and architectural complexity.
-- Prefer self-explanatory code, meaningful names and clear responsibilities.
-- Design interfaces that make correct usage obvious and incorrect usage difficult.
-- Use enforceable engineering rules rather than relying exclusively on agent instructions.
-- Do not bypass failing quality gates through suppression comments, weakened assertions or superficial changes.
-- Preserve existing functionality and avoid unrelated refactoring.
-- Baseline existing technical debt and prohibit new violations.
-- Treat disposable prototypes as experiments, not production-ready implementations.
-- Never claim that functionality works without supporting evidence.
+| Tab            | Purpose                                                                                                                                                                                                                                                                                      |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Dashboard**  | Per-project overview: active/recent sessions (owning agent, live status, worktree/branch), spend & token usage, and the **Distilled Inbox** (key Group Chat takeaways, task/sub-agent outputs, and actionable pause items).                                                                  |
+| **Group Chat** | Live conversation between the user, the Foreman, and participating project agents. Start the Factory simply by talking to the Foreman. Agents coordinate live; the user can steer or send new commands anytime. Each participating agent exposes an expandable **opened-sessions dropdown**. |
+| **Agents**     | Manage **user-wide** (available in any project) and **project-specific** agent profiles: edit `SOUL.md`, `SKILL.md` skills, persistent memory, and predefined provider/model; open each agent's **personal tuning session**; expand each agent's **opened-sessions dropdown**.               |
 
-Follow the existing T3 Code repository architecture and directory conventions. Do not restructure the repository according to an externally imposed architectural philosophy.
+### 2.2 Hermes-Inspired Agent Profiles
 
-Apply appropriate engineering boundaries to new functionality without compromising native repository conventions.
+Each agent profile runs natively on top of C3 Code's existing coding engines and consists of:
 
-## 3. Foundational product requirements
+- **Scope & Identity:** `user` (global across projects) or `project` (bound to one project), display name, short role description, and active/inactive toggle.
+- **Predefined Provider & Model:** Chosen explicitly by the user in the profile (`providerInstanceId`, `model`, optional model options). Different agents in the same Group Chat may use different predefined models. **Never silently fall back** to another provider, model, or paid API.
+- **`SOUL.md`:** Persona, operating principles, quality bar, and hard role boundaries.
+- **Persistent Memory (`USER.md` / `MEMORY.md`):** Durable preferences and learned facts. Project memory is strictly isolated per project and never leaks across projects.
+- **Progressive-Disclosure `SKILL.md`s:** Agents see a compact skill index (name + description via frontmatter) and load full `SKILL.md` bodies on demand rather than stuffing every skill into every turn. Reuse C3 Code's native `SKILL.md` conventions (`apps/server/src/provider/Drivers/skillFrontmatter.ts`).
+- **Personal Tuning Session:** Every agent owns a dedicated C3 Code thread where chatting with the agent builds and refines its `SOUL.md`, `SKILL.md`s, memory, and capabilities.
+- **Opened-Sessions Dropdown:** Every coding session an agent opens is recorded under that agent and shown in a collapsible dropdown (in both **Agents** and **Group Chat**) with session status and a concise summary of what it did. Clicking an entry opens the native session.
 
-### D01 — Preserve T3 Code
+### 2.3 Out-of-the-Box Starter Roster
 
-Retain the original T3 Code developer experience, session interface, project management and existing coding engine integrations.
+Five starter agents ship ready to customize (each editable or clonable like any user-created agent; models are assigned by the user from their configured C3 Code providers before first run):
 
-The existing session interface remains the default everyday coding environment.
+| Agent                                | Scope     | Role & Rules                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Foreman**                          | User-wide | **Pure orchestrator.** Evaluates goals with the roster, delegates tasks to suitable project agents, tracks progress, and reports outcomes. **Never writes code or performs implementation work itself.** If no agent in the project fits a task, it spawns an ephemeral **general sub-agent** (tracked under the Foreman's opened-sessions dropdown—not added to the permanent Agents roster) and reports the output to the Dashboard. |
+| **Task Evaluator / Project Manager** | User-wide | Evaluates whether multi-agent orchestration is even needed vs. simple single-session execution, clarifies minimal scope, and prevents unnecessary multi-agent overhead.                                                                                                                                                                                                                                                                |
+| **Backend Builder**                  | User-wide | Implements backend services, contracts, persistence, and server-side tests.                                                                                                                                                                                                                                                                                                                                                            |
+| **Frontend Builder**                 | User-wide | Implements frontend UI, state, components, and client-side verification.                                                                                                                                                                                                                                                                                                                                                               |
+| **Code Readability & Simplifier**    | User-wide | Senior software engineer code reviewer whose sole job is ensuring human-readable code, eliminating bloat functions, and destroying "slop" code and unnecessary comments before work is delivered.                                                                                                                                                                                                                                      |
 
-Do not replace existing components or services merely because an alternative is available.
+### 2.4 Autonomous Execution & Pause Gates
 
-### D02 — Navigation and interface
+Once the user gives the Foreman a goal in a project Group Chat:
 
-Introduce dedicated full-screen session graph and software factory views.
+1. **Hands-off by default:** The Task Evaluator checks whether orchestration is warranted. The Foreman delegates work to suitable project agents (or spawns an ephemeral general sub-agent when none fits), launches concurrent coding sessions in isolated Git worktrees, lets agents coordinate in Group Chat, runs Code Readability & Simplifier review and deterministic checks, and distills key updates and outputs into the Dashboard Inbox.
+2. **Hard server-enforced pause gates** (enforced by server services and RPC authorization—never prompt-only). Affected work pauses and creates an actionable Dashboard Inbox item **only** for:
+   - **External or irreversible actions:** `git push`, merging into the user's target branch, deploying, or destructive operations.
+   - **Budget or loop limits:** Exceeding configured spend/token caps, max retries, or bounded agent-to-agent turn limits (prevents runaway loops).
+   - **Product decisions / blockers:** An agent explicitly asking the user for a decision it cannot infer.
+   - **Crash / restart recovery:** Execution is application-bound. On startup after an unexpected exit, interrupted runs remain paused until the user confirms resuming—never blindly replayed.
+3. **Safe local delivery:** Agents commit verified changes locally on isolated worktree branches and never overwrite or discard existing user changes.
 
-Support optional dockable panels that can coexist with the original session interface.
+### 2.5 Clean, Auto-Wired Live Session Graph (`/session-graph`)
 
-Maintain visual consistency with T3 Code's existing design language, typography, spacing, themes and interaction patterns.
+The Session Graph gives a fast, high-level live overview of how sessions are working together on a project—covering **both** Software Factory agent sessions and normal everyday C3 Code sessions:
 
-## 4. Interactive session graph
+- **Auto-wired by default:** Automatically displays active and recent sessions as clean live nodes (status, owning agent badge if Factory-owned, branch/worktree) and live edges showing:
+  - Spawn / parent-child lineage (e.g., Foreman → delegated agent session or general sub-agent).
+  - Active collaboration / Group Chat task links.
+  - Lightweight manual links between normal C3 Code sessions.
+- **Project-scoped with optional global overview:** View one project or an overview across projects without ever sharing context across projects.
+- **Lightweight direct actions only:**
+  - Click a node to expand/open and steer its native C3 Code session (`WorkflowThreadPane` or jump to the thread).
+  - Simple one-step link or branch between two normal sessions.
+  - **No heavy node editor** and **no multi-step "Prepare → Pending Review Token → Confirm" manual transfer ceremony.**
 
-### D03 — Manual and agent-driven orchestration
+---
 
-Implement an interactive graph representing actual coding sessions and their relationships.
+## 3. Architecture & C3 Code Integration
 
-Support manually constructed session graphs and graphs dynamically generated or modified by authorized agents and factory workflows.
-
-The graph must be operational rather than merely decorative.
-
-Support creating, inspecting, positioning, connecting, branching, grouping and managing sessions where supported by the underlying implementation.
-
-Provide appropriate graph navigation, zooming, layout management and live execution status.
-
-Distinguish between:
-
-- Context lineage: a session inherits context from another session.
-- Communication: sessions exchange information through authorized connections.
-- Execution dependency: one task depends on the completion or output of another.
-
-Do not treat these relationships as interchangeable.
-
-### D04 — Graph scope
-
-Support project-level graphs and a global overview of sessions across projects.
-
-Global visibility does not grant cross-project context access.
-
-### D05 — Interactive session nodes
-
-Represent sessions as compact nodes that can expand into interactive GUI session views.
-
-Reuse the existing T3 Code session components wherever possible.
-
-Allow users to inspect and interact with the underlying session without losing graph context.
-
-Distinguish planned workflow nodes from instantiated agent sessions.
-
-## 5. Context management and agent communication
-
-### D06 — Context transfer mechanisms
-
-Support four context transfer mechanisms:
-
-1. Full available conversation inheritance.
-2. Selective transfer of messages, files, decisions, tool outputs and relevant artifacts.
-3. Structured intelligent handoffs containing objectives, decisions, constraints, findings and references.
-4. Shared persistent project knowledge.
-
-Preserve provenance and distinguish original context from generated summaries.
-
-Do not claim exact native conversation inheritance when a provider only supports reconstructed context.
-
-### D07 — Hybrid communication
-
-Allow direct communication between authorized connected sessions while retaining orchestrator oversight during factory execution.
-
-Support purposeful communication for clarification, artifact delivery, blocker resolution, verification and task coordination.
-
-Prevent uncontrolled agent conversations and unbounded communication loops.
-
-### D08 — Connection triggers
-
-Support configurable manual, one-time and event-driven context transfer.
-
-Support directional and bidirectional communication where appropriate.
-
-Prevent duplicate delivery, circular triggering and unauthorized propagation.
-
-### D09 — Knowledge isolation
-
-Maintain isolated project knowledge stores.
-
-Allow explicitly approved global knowledge containing reusable skills, engineering policies, profiles and validated lessons.
-
-Never expose one project's confidential information to another project without authorization.
-
-### D10 — Context transparency
-
-Provide an inspectable record of context transfers, including:
-
-- Source and receiving sessions.
-- Transfer reason and triggering event.
-- Exact available transferred payload.
-- Source references and artifact versions.
-- Timestamp and available token usage or estimates.
-
-Clearly distinguish exact measurements from estimates.
-
-If original context has expired under the retention policy, report its unavailability rather than fabricating a replacement.
-
-## 6. Complexity-adaptive software factory
-
-The factory entry point should accept a one-line product objective associated with a selected project and coding engine.
-
-For example: "Build a social media sentiment analysis application."
-
-The factory must conduct requirements gathering, determine an appropriate execution strategy, construct a workflow, allocate agents, execute implementation, verify outcomes and deliver completed work within approved boundaries.
-
-### D11 — Adaptive complexity assessment
-
-Continuously assess task complexity using scope, uncertainty, dependencies, implementation risk, verification requirements and opportunities for parallel execution.
-
-Reassess complexity when new information becomes available.
-
-Use a direct execution path for simple tasks, structured planning for moderate tasks and more extensive orchestration for complex tasks.
-
-Do not force every task through a heavyweight multi-agent pipeline.
-
-### D12 — Hybrid workflow construction
-
-Dynamically construct workflows from reusable, enforceable components.
-
-Potential components include requirements gathering, research, research evaluation, specification writing, architecture, planning, implementation, testing, review, debugging, integration and delivery.
-
-Distinguish workflow components from agent sessions. Multiple workflow components may execute within one session.
-
-### D13 — Dynamic agent allocation
-
-Create specialized agents only when justified by context isolation, independent verification, parallel work, specialized skills or meaningful alternative approaches.
-
-Avoid fixed agent counts and unnecessary role proliferation.
-
-### D14 — Same-engine execution
-
-All agents participating in a factory run must use the coding engine selected for that run.
-
-Do not silently switch providers or delegate work to another coding engine.
-
-### D15 — Adaptive parallel execution
-
-Parallelize tasks only when doing so provides a meaningful benefit.
-
-Respect dependencies, file ownership, repository isolation, resource limits and integration requirements.
-
-Use isolated Git worktrees for concurrent implementation when appropriate.
-
-### D16 — Failure recovery
-
-Investigate root causes before attempting corrective work.
-
-Use bounded retries, workflow adaptation and escalation.
-
-Detect repeated failures, stalled execution and ineffective recovery loops.
-
-Never repeatedly execute the same unsuccessful strategy without justification.
-
-### D17 — Evidence-based completion
-
-Derive completion from approved acceptance criteria and actual verification evidence.
-
-Agent declarations of success are insufficient.
-
-A factory run is not verified while mandatory acceptance criteria or quality gates remain unsatisfied.
-
-## 7. Autonomy and human intervention
-
-### D18 — Configurable autonomy
-
-Support four autonomy levels:
-
-- Supervised: approval at major execution stages.
-- Balanced: autonomous execution with approval for consequential decisions.
-- Delegated: broader autonomy within explicitly approved boundaries.
-- Unattended: execution within preauthorized limits, escalating when blocked or exceeding those limits.
-
-Balanced is the default.
-
-Autonomy settings must never override mandatory security restrictions.
-
-### D19 — Consequential approvals
-
-Require approval for consequential decisions, including product scope changes, architectural changes, new dependencies, security boundary changes, destructive operations, additional costs and external delivery actions.
-
-Batch related decisions into coherent proposals where possible.
-
-Show the rationale, alternatives, risks and expected consequences.
-
-Approvals must be enforced by the execution system, not merely requested through agent prompts.
-
-### D20 — Interview-first requirements gathering
-
-Begin ambiguous product objectives with a requirements interview before substantial research or implementation.
-
-Adapt the depth of the interview to task complexity.
-
-Avoid asking questions that do not materially affect the product.
-
-Produce approved requirements and acceptance criteria before consequential implementation.
-
-### D21 — Human intervention
-
-Allow users to interact with both the orchestrator and individual agent sessions.
-
-Support safe pause, resume, steering, reassignment, replanning, retry, inspection and termination.
-
-Communicate direct agent interventions to the orchestrator and reconcile affected workflow state.
-
-Respect provider-specific limitations on interrupting active operations.
-
-### D22 — Forward and back pressure
-
-Automatically initiate approved tasks when dependencies are satisfied.
-
-Automatically route failed tests, review findings, quality gate failures and unmet acceptance criteria into bounded corrective workflows.
-
-Do not use these mechanisms to expand approved product scope.
-
-### D23 — Independent progress
-
-When a task awaits approval or clarification, pause affected tasks and their dependent work.
-
-Continue independent authorized work where safe.
-
-### D24 — Delivery authority
-
-Deliver verified local commits on isolated branches.
-
-Require explicit approval before pushing, merging into the user's target branch or deploying.
-
-Do not overwrite or discard existing user changes.
-
-## 8. Milestones, notifications and observability
-
-### D25 — Integrated monitoring
-
-Integrate the session graph, factory dashboard, milestone timeline and attention inbox.
-
-The primary monitoring interface must communicate current work, verified accomplishments, blockers, required interventions and upcoming actions.
-
-### D26 — Dynamic milestones
-
-Generate task-specific milestones from approved requirements and acceptance criteria.
-
-Do not impose a fixed milestone sequence on every project.
-
-A milestone is verified only when its required evidence is available.
-
-### D27 — Global attention inbox
-
-Provide a centralized attention inbox with project, session and factory-run filters.
-
-Link attention items to their originating decisions, tasks, sessions and supporting evidence.
-
-Dismissing a notification must never constitute approval.
-
-### D28 — Priority-based notifications
-
-Notify users about critical failures, consequential approvals, blockers, clarification requests and verified milestones.
-
-Keep routine agent activity in an inspectable activity feed.
-
-Avoid excessive notifications.
-
-### D29 — Visual-first reporting
-
-Generate concise milestone reports supported by appropriate visual evidence.
-
-Use screenshots and previews for frontend work, diagrams and contract results for backend work, evaluation charts for AI/ML and data quality reports for data engineering.
-
-Generate reports from actual artifacts and verification outputs.
-
-### D30 — Adaptive resource budgets
-
-Monitor available token usage, context utilization, concurrent agents, execution duration, retries, provider quotas and actual costs where supported.
-
-Apply adaptive execution limits according to task complexity and risk.
-
-Escalate when limits are exhausted.
-
-Do not invent unavailable telemetry or silently incur additional charges.
-
-### D31 — Progressive observability
-
-Provide three inspection levels:
-
-1. Product overview: progress, milestones, blockers and attention items.
-2. Workflow inspection: graph relationships, dependencies, context transfers, decisions and task history.
-3. Execution diagnostics: available tool calls, errors, test outputs, session events and recovery attempts.
-
-Keep detailed diagnostics out of the default everyday interface.
-
-## 9. Skills and engineering governance
-
-### D32 — Managed skill library
-
-Provide a centralized library of reusable engineering skills.
-
-Support importing, inspecting, approving, enabling, disabling, versioning and scoping skills.
-
-Prefer integration with existing native coding engine skill mechanisms rather than implementing a duplicate skill execution system.
-
-Treat imported skills as untrusted until reviewed.
-
-### D33 — Skill allocation
-
-Automatically select task-specific skills according to objectives, repository profiles, risk and workflow stages.
-
-Support mandatory skills and manual overrides within approved policies.
-
-Do not load every available skill into every agent.
-
-Expose assigned skills, versions and selection rationale.
-
-### D34 — Repository profiles
-
-Support composable engineering profiles, initially:
-
-- General software engineering.
-- AI/ML engineering.
-- Data engineering.
-
-Profiles define relevant skills, engineering conventions, verification tools and quality gates.
-
-### D35 — Engineering standards
-
-Apply global engineering principles through repository-specific architecture rules and enforceable checks.
-
-Prefer existing repository conventions.
-
-Do not automatically restructure managed repositories to satisfy a universal directory philosophy.
-
-Distinguish skills, policies, orchestration and verification.
-
-Skills guide behaviour. Policies constrain behaviour. Quality gates verify behaviour. Orchestration coordinates behaviour.
-
-### D36 — Legacy technical debt
-
-Baseline existing violations and prohibit new ones.
-
-Do not require unrelated legacy debt to be resolved before completing an otherwise valid task.
-
-Address existing debt through separately approved work.
-
-### D37 — Risk-based verification
-
-Use deterministic verification as the foundation.
-
-Applicable checks may include builds, type checking, tests, linters, architectural boundaries, security checks, API contracts, dataset validation and reproducible evaluations.
-
-Add independent same-engine agent verification for consequential or uncertain changes.
-
-Independent verification must use a separate session from the implementing agent.
-
-Require human approval where applicable.
-
-### D38 — Verification gaps
-
-When mandatory verification is unavailable, disclose the limitation.
-
-Allow an alternative verification method only with owner approval.
-
-Otherwise block verified delivery.
-
-### D39 — Controlled self-improvement
-
-Collect lessons from execution failures, repeated defects, quality gate findings and verified outcomes.
-
-Propose improvements to skills, policies, profiles and workflow components.
-
-Evaluate proposed improvements before release.
-
-Require owner approval before releasing behavioural changes.
-
-Do not autonomously weaken mandatory policies or install unapproved skills.
-
-## 10. Durability, persistence and recovery
-
-### D40 — Application-bound execution
-
-Factory execution is application-bound.
-
-Closing the workshop should safely suspend execution where supported and preserve recovery state.
-
-Do not continue unauthorized background execution after application closure.
-
-### D41 — Event-based checkpoints
-
-Automatically persist checkpoints at meaningful execution boundaries, decisions, approvals and state transitions.
-
-Preserve workflow state independently of agent conversation history.
-
-### D42 — Interrupted recovery
-
-Detect interrupted runs on startup.
-
-Reconcile actual session, workflow, repository and verification state.
-
-Request owner confirmation before resuming interrupted execution.
-
-Do not blindly replay interrupted operations.
-
-### D43 — Git management
-
-Manage isolated branches, worktrees and integration according to task dependencies and ownership.
-
-Preserve recoverable changes when runs are interrupted or cancelled.
-
-Safely resolve integration conflicts and rerun affected verification.
-
-Do not delete user changes or remove worktrees containing unpreserved work.
-
-### D44 — Hybrid storage
-
-Reuse suitable T3 Code persistence mechanisms.
-
-Separate local operational state, versioned project knowledge, global workshop knowledge and sensitive credentials.
-
-Do not use Git as a database for every execution event.
-
-Use native authentication or appropriate secure credential storage.
-
-### D45 — Tiered retention
-
-Protect active recovery state until completion or explicit authorized deletion.
-
-Retain raw execution logs for a configurable period, defaulting to 30 days.
-
-Preserve verified milestone reports, architectural decisions, completed summaries and validated engineering knowledge.
-
-Do not change existing T3 Code conversation retention behaviour without approval.
-
-### D46 — Portability
-
-Support portable project and global knowledge.
-
-Provide explicit factory-run export and import where technically supported.
-
-Do not promise seamless cross-device native session recovery without validating provider capabilities.
-
-### D47 — Knowledge synchronization
-
-Support synchronization of approved global knowledge through a private Git repository.
-
-Use versioned releases, update detection and owner approval before installation.
-
-Exclude secrets, confidential project data and raw execution logs unless explicitly authorized.
-
-### D48 — Durable execution using T3 Code
-
-First evaluate whether T3 Code's existing thread persistence, Workflows engine and recovery mechanisms can preserve supported conversations and factory execution state across process restarts, crashes and deployments.
-
-Validate which operations each coding engine can resume. Distinguish restored conversation history from a resumable native turn and from a safely repeatable external operation.
-
-## 11. System architecture and T3 Code integration
-
-### D49 — Preferred durability integration
-
-Investigate how existing T3 Code workflow steps, checkpoints and approvals can coordinate factory runs through native coding engine adapters.
-
-Do not replace existing coding engines to obtain durable execution.
-
-Verify that interrupted factory work remains suspended until the owner confirms recovery, while preserving normal T3 Code session behavior.
-
-If this integration is not feasible, present evidence, limitations and alternative architectures for owner approval.
-
-### D50 — LangGraph
-
-Defer LangGraph adoption until T3 Code's existing capabilities have been evaluated.
-
-Avoid introducing competing orchestration engines, schedulers or duplicate state systems.
-
-Introduce LangGraph only if a demonstrated requirement justifies its additional complexity and the owner approves it.
-
-### D51 — Additive architecture
-
-Maintain narrow, explicit integration boundaries between workshop functionality and T3 Code core.
-
-Reuse existing extension points, services and components.
-
-Minimize modifications to existing source files.
-
-Document unavoidable core changes and cover them with regression tests.
-
-Preserve the ability to incorporate upstream T3 Code improvements.
-
-### D52 — Feature configuration
-
-Provide a global workshop enable/disable switch and individual feature flags.
-
-When workshop features are disabled, preserve the original T3 Code experience.
-
-Feature flags must not bypass mandatory security policies.
-
-### D53 — Native repository architecture
-
-Follow the existing T3 Code repository structure, language choices, module conventions, tooling and architectural patterns.
-
-Do not impose a new folder hierarchy or restructure the existing codebase without approval.
-
-### D54 — Security enforcement
-
-Combine native coding engine permissions with enforceable workshop authorization, approval and isolation policies.
-
-Require explicit repository and provider authorization with revocable access.
-
-Use existing subscriptions where officially supported.
-
-Do not silently fall back to paid API usage or another provider.
-
-Protect credentials, confidential source code and project knowledge.
-
-Enforce authorization outside agent prompts wherever technically possible.
-
-Do not enable autonomous execution when required security controls cannot be enforced.
-
-### D55 — Operating system support
-
-Support macOS and Windows from the beginning.
-
-Validate filesystem behaviour, path handling, process management, Git operations, credential storage and recovery on both platforms.
-
-Report any platform-specific limitations honestly.
-
-### D56 — Phased implementation
-
-Perform mandatory repository investigation and feasibility testing before production implementation.
-
-Implement the workshop through independently verified phases.
-
-Every phase must leave the application in a working state.
-
-### D57 — Dependency selection
-
-Reuse existing infrastructure and dependencies first.
-
-Evaluate trustworthy external libraries only when an actual requirement justifies their use.
-
-Assess compatibility, licensing, maintenance, security and architectural cost.
-
-Require owner approval before introducing production dependencies.
-
-## 12. Mandatory Phase 0 — Repository audit and feasibility
-
-Do not begin broad production implementation immediately.
-
-First establish the current state of the repository, including:
-
-- Application architecture and existing module boundaries.
-- Session creation, lifecycle, streaming and persistence.
-- Native coding engine adapters and supported provider capabilities.
-- Existing graph, visualization and docking components, if any.
-- Existing project, Git and worktree management.
-- Storage and migration infrastructure.
-- Existing permissions, authentication and approval mechanisms.
-- Existing testing, linting and build systems.
-- Opportunities for additive integration.
-- Upstream compatibility considerations.
-
-Establish a baseline of existing build, test and lint results before introducing changes.
-
-Map every approved requirement to existing functionality, required extensions or unresolved technical constraints.
-
-Identify the smallest practical integration boundaries.
-
-### T3 Code durability feasibility experiment
-
-After approval of the experimental approach and required dependencies, demonstrate:
-
-1. Preservation and recovery of a supported conversation after forced process termination.
-2. Persistence of custom factory task state and checkpoint-based recovery.
-3. Integration with an existing native T3 Code coding engine without replacing it.
-4. Reconciliation of interrupted external coding operations without unsafe duplicate side effects.
-5. Prevention of automatic execution before owner-confirmed recovery.
-6. Preservation of pending approvals and queued tasks across restarts.
-7. Compatibility of persisted state across supported application upgrades.
-8. Supported execution on macOS and Windows.
-
-Use isolated, disposable experiments rather than prematurely modifying production architecture.
-
-Report actual experimental results and distinguish verified capabilities from assumptions.
-
-If any mandatory capability cannot be demonstrated, explain the limitation and propose alternatives.
-
-### Phase 0 deliverables
-
-Produce:
-
-- Current repository architecture assessment.
-- Existing capability and reuse inventory.
-- Requirement-to-implementation traceability matrix.
-- Proposed target architecture with visual diagrams.
-- T3 Code durability feasibility findings.
-- Coding engine capability matrix.
-- Security and authorization model.
-- Proposed storage and recovery model.
-- Proposed interface integration and visual mockups.
-- Dependency recommendations and trade-offs.
-- Incremental implementation roadmap.
-- Risks, blockers and unresolved decisions.
-- Explicit owner approval request before production implementation.
-
-## 13. Implementation roadmap
-
-Use the following roadmap as the initial proposal. Refine it using actual repository findings and obtain approval for consequential changes.
-
-### Phase 1 — Session graph foundation
-
-Implement project and global graph views, native session integration, expandable nodes, graph interaction and feature configuration.
-
-### Phase 2 — Context and durable execution
-
-Implement context relationships, authorized communication, knowledge isolation, checkpointing and validated recovery mechanisms.
-
-#### Phase 2 implementation status and traceability
-
-The approved scope is reviewed delivery inside the session graph. A transfer is an immutable snapshot with a single destination. Its approval grants no ongoing access to a conversation.
+Follow `AGENTS.md` and native C3 Code conventions across all layers:
 
 ```text
-Source → Prepare → Pending in SQLite → Inspect → Confirm → Recipient or project inbox
-                         ↑                │                     │
-                         └─ reconnect ────┘                     └─ Revoke access
+apps/web (FactoryPage [Dashboard | Group Chat | Agents], SessionGraphPage)
+   │  createEnvironmentRpcCommand + CLIENT_GUARDED_RPC_SCOPES
+   ▼
+packages/contracts/src/workshop.ts (+ clientRpcPermissions.ts)
+   │  Effect/Schema wire contracts
+   ▼
+apps/server (Effect services using Effect.fn)
+   ├── WorkshopAgentsService      (user/project profiles, SOUL/MEMORY/SKILL.md, personal sessions, opened-session index)
+   ├── WorkshopFactoryService     (project Group Chat, Foreman orchestration loop, inbox distillation, server pause gates)
+   ├── WorkshopSessionGraph       (auto-wired live topology over native threads + Factory links)
+   └── Reused Native C3 Services:
+         • ThreadLaunchService / ThreadManagementService (sessions & isolated worktrees)
+         • ProviderRegistry (predefined model validation, zero silent fallback)
+         • GitWorkflowService (isolated branch local commits, push/merge guard)
+         • UsageService / usagePricing (actual spend & token telemetry)
+         • OrchestratorMcpService / WorkflowAgents (sub-agent & thread execution)
+         • SqlClient + Migrations (crash-safe SQLite state)
 ```
 
-| Requirements          | Implemented boundary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Verification and limits                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D03, D05, D06, D10    | [Context snapshots](apps/server/src/WorkshopTransfers.ts) capture reconstructed messages (IDs, timestamps, attachment refs), structured handoffs, notes, and completed tool/command/file-change artifacts. [WorkshopTransfers](apps/server/src/WorkshopTransfers.ts) `overview` and `heldContext` also aggregate same-project dropped thread references (`orchestration_v2_projection_messages`) and agent session handoffs (`orchestration_v2_projection_context_transfers` / `orchestration_v2_projection_context_handoffs`). [GraphCanvas](apps/web/src/components/GraphCanvas.tsx) supports drop-to-connect, toolbar **Connect** mode, sidebar-drop-onto-node, per-node `↓N`/`↑M` context badges, clickable edge badges, and distinct styling for lineage, manual transfers, dropped context, and agent handoffs with persistent per-scope layout. [WorkshopInbox](apps/web/src/components/WorkshopInbox.tsx) shows **Connected context** (**Held from other sessions** / **Shared with other sessions**), provenance (`original`/`reconstructed`/`summary`), token estimates, and expired-source notices. | Reconstructed history fails closed over 500 messages or 256 KiB; message selection covers the latest 100 finalized messages; artifact selection covers up to 50 completed tool/diff items (256 KiB cap). [SessionGraphPage](apps/web/src/components/SessionGraphPage.tsx) auto-refreshes `overview` on thread run activity. Covered by [WorkshopTransfers.test.ts](apps/server/src/WorkshopTransfers.test.ts) (6 tests) and [sessionGraph.test.ts](apps/web/src/components/sessionGraph.test.ts) (4 tests). Native provider inheritance, raw file bodies, and exact provider token counts remain outside this slice. |
-| D07–D09               | Reviewed transfers run directionally with distinct offset arrows for bidirectional pairs; the next-reply watch prepares one item while open. Project knowledge is strictly project-scoped. Explicitly reviewed global knowledge lives in an isolated [global store](apps/server/src/persistence/Migrations/146_WorkshopGlobalKnowledge.ts) via [WorkshopGlobalKnowledge](apps/web/src/components/WorkshopGlobalKnowledge.tsx).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Replay walkthrough and [server tests](apps/server/src/WorkshopTransfers.test.ts) verify pending isolation, delivery, revocation, duplicate-event blocking, foreign-thread/artifact rejection, and separate global approval/revocation. Direct agent-to-agent execution remains disabled until Phase 3.                                                                                                                                                                                                                                                                                                               |
-| D40–D42, D44, D48–D49 | [SQLite checkpoints](apps/server/src/persistence/Migrations/145_WorkshopTransfers.ts) persist independently of chat. Opening the [Session graph](apps/web/src/components/SessionGraphPage.tsx) queries live overview links and surfaces a pending-review recovery banner for interrupted items. Inspection issues a socket-bound review token; confirmation rechecks liveness and membership.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Windows forced-exit crash test confirmed pending preservation, stale token rejection on restart, and single delivery with zero provider runs. No scheduler, workflow replay, Git action, or automatic provider continuation participates.                                                                                                                                                                                                                                                                                                                                                                            |
-| D51–D55, D57          | Enable Workshop, Session graph, and Context inbox in Labs. [RPC permissions](packages/contracts/src/clientRpcPermissions.ts) and host-bootstrap session checks restrict access. Zero new production dependencies.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Verified in Windows web client and standalone packaged Windows executable (`C3 Code (Beta).exe`, `app.asar`, `server.asar`, Migrations `145` & `146`). Owner approved Windows-only sign-off for Phase 2 under D38; macOS verification is deferred until a Mac is available. Ordinary paired clients, agents, and schedules cannot approve. No native mobile graph surface was added.                                                                                                                                                                                                                                 |
+### Reuse vs. Replace (Legacy V1 / Phase 2–3 Cleanup)
 
-The inbox lists up to 100 records per thread. Revocation prevents future retrieval and cannot erase a copy already read. Disabling the feature hides the UI and leaves checkpoints intact. Factory execution remains gated separately.
+| Existing Asset                                                                       | Disposition                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/web/src/components/FactoryNewRunForm.tsx`                                      | **Remove** — replaced by talking directly to the Foreman in Group Chat.                                                                                                                                                                                 |
+| `apps/server/src/workshopFactoryPlan.ts`                                             | **Remove** — regex complexity scorer and hardcoded interview questions replaced by real Task Evaluator & Foreman agents.                                                                                                                                |
+| `apps/web/src/components/FactoryPage.tsx` (1,291-line form/waiver/autonomy UI)       | **Replace** — clean 3-tab workspace (**Dashboard**, **Group Chat**, **Agents**).                                                                                                                                                                        |
+| `apps/web/src/components/WorkshopInbox.tsx` & `WorkshopGlobalKnowledge.tsx`          | **Replace / Remove** — manual snapshot-review token ceremony and global knowledge approval UI replaced by Dashboard Distilled Inbox and user-wide Agent profiles.                                                                                       |
+| `apps/server/src/WorkshopTransfers.ts`                                               | **Simplify / Replace** — keep live graph link aggregation (`overview`) and lightweight session links; drop manual prepare/inspect/token/confirm transfer bureaucracy.                                                                                   |
+| `apps/server/src/WorkshopFactory.ts`                                                 | **Refactor / Replace** — keep isolated worktree safety, startup interrupted-run reconciliation, local-commit-only guardrails, and host-bootstrap RPC authorization; replace rigid step/interview state machine with Group Chat + Foreman orchestration. |
+| `apps/web/src/components/SessionGraphPage.tsx`, `GraphCanvas.tsx`, `sessionGraph.ts` | **Simplify & Reuse** — keep canvas navigation, node expansion (`WorkflowThreadPane`), and live status; wire automatically to Factory + normal sessions and drop manual snapshot review UI.                                                              |
+| Migrations `145`–`147`                                                               | **Preserve migration history** — never rewrite shipped migrations; add clean new migrations for V2 agent profiles, Group Chat, inbox items, and opened-session tracking.                                                                                |
 
-**Windows verification, 2026-12-17.** D06/D10 inspection checks the captured source ID and version. A changed or deleted original leaves the immutable snapshot readable with an availability warning. D41/D42 recovery opens the selected pending snapshot even when search excluded its source, then waits for a separate confirmation. The graph requests an overview on scope changes and explicit inbox updates. The host returns at most 50 pending reviews per overview and 200 delivered links.
+### Storage Layout
 
-The packaged x64 client passed the Windows payload and native runtime checks without the optional precompiled server cache. An isolated restart rejected the old approval token. Reviewing and delivering a handoff, then separately approving and revoking global knowledge, left message and provider run counts unchanged. Under D38, the owner accepted Windows-only sign-off for Phase 2 on 2026-12-17; D55 macOS verification remains deferred until a Mac is available. No native turn resumption or factory execution was tested or enabled.
+- **SQLite (`statev2.sqlite` via migrations):** Agent metadata, project roster memberships, Group Chat messages, distilled Dashboard Inbox items, agent-to-opened-session links, pause/approval gates, and recovery checkpoints.
+- **Filesystem (`SOUL.md`, `USER.md`, `MEMORY.md`, `SKILL.md`):** Stored cleanly as editable Markdown files under C3 Code's user-data directory (user-wide scope) and project-scoped directory (project scope), using cross-platform paths validated on both Windows and macOS.
 
-### Phase 3 — Factory MVP
+---
 
-Implement interview-first requirements gathering, complexity assessment, dynamic workflow construction, same-engine execution, basic agent allocation and verified local delivery.
+## 4. Commands, Code Style & Testing
 
-Mandatory authorization, approval, resource limits and verification controls must exist before autonomous execution is enabled.
+### Commands
 
-#### Phase 3 implementation status and traceability
+```powershell
+# Format, lint, typecheck, and Effect rules on changed paths
+vp run check <paths>
 
-The Phase 3 Factory MVP runs strictly inside C3 Code's native orchestration, provider, and Git services under host-only authorization (`WorkshopFactory` behind `workshopFactoryEnabled` in Labs).
+# Targeted unit/integration tests
+vp test run <files>
+vp test run <files> -t "<test name>"
 
-```text
-Objective + Locked Engine → Requirements Interview → Complexity Reassessment → Workflow DAG & Agent Allocation
-                                                                                       │
-  Local Commit (Isolated Branch) ← Delivery Approval ← Verification Gates ← Step Execution (Native Threads) ← Plan Approval
+# Translation check after UI copy changes
+vp run i18n:generate
+vp run i18n:check
+
+# Pre-push verification
+vp run check:changed
 ```
 
-| Requirements                | Implemented boundary                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Verification and limits                                                                                                                                                                                                                                                                                                                                                       |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D01, D02, D05, D51–D53, D57 | Dedicated `/factory` view ([FactoryPage.tsx](apps/web/src/components/FactoryPage.tsx), [FactoryNewRunForm.tsx](apps/web/src/components/FactoryNewRunForm.tsx)), Labs toggle `workshopFactoryEnabled`, sidebar and command palette entries, and embedded native `WorkflowThreadPane` inspection distinguishing planned steps from instantiated threads. Zero new production dependencies.                                                                                                   | Disabling Workshop or Software factory hides all factory entry points and preserves default T3 Code. Translated web copy regenerated via `gt generate` and verified with `vp run i18n:check`.                                                                                                                                                                                 |
-| D11–D13, D20                | [workshopFactoryPlan.ts](apps/server/src/workshopFactoryPlan.ts) scores 6 complexity dimensions (`scope`, `uncertainty`, `dependencies`, `risk`, `verification`, `parallelizability`) on creation and reassesses after interview answers; adapts interview depth (1/3/5 questions), workflow stages (`simple` direct path vs `moderate`/`complex` multi-stage DAG), and justified agent roles (`lead`, `architect`, `implementer`, `verifier`) within `maxSessions` and `maxSteps`.        | Unit-tested in [workshopFactoryPlan.test.ts](apps/server/src/workshopFactoryPlan.test.ts) (4 tests) and verified live in browser (interview answers dropped uncertainty and reassessed a `moderate` 10/18 run to `simple` 9/18 with 1 session / 2 steps).                                                                                                                     |
-| D14, D15, D24, D43          | [WorkshopFactory.ts](apps/server/src/WorkshopFactory.ts) locks each run to one enabled `providerInstanceId` + `model` verified against `ProviderRegistry`, launches native threads via `ThreadLaunchService` on an isolated `workshop/factory-*` worktree/branch, hydrates async worktree paths from `ThreadManagementService`, refuses commits targeting the primary workspace root, and commits locally only (`action: "commit"` on `expectedBranch`, never push/merge).                 | Verified in [WorkshopFactory.test.ts](apps/server/src/WorkshopFactory.test.ts) and live Windows browser walkthrough using `Replay (dev)` / `showcase` (real isolated worktree created under `.t3/worktrees/server/workshop-factory-*` without modifying `feature/phase-3`). Non-Git projects disclose unavailability of isolated branch delivery.                             |
-| D16–D19, D21, D30, D37–D38  | Server-enforced autonomy levels (`supervised`, `balanced` default, `delegated`, `unattended`), socket-bound review tokens for consequential approvals (`plan`, `consequential_step`, `verification_waiver`, `recovery`, `delivery`), resource budgets (`maxSessions`, `maxSteps`, `maxRetries`, `maxDurationMinutes`), bounded retry escalation (`blocked`), cross-platform deterministic verification command runner via `ProcessRunner`, D38 waiver approval, pause/resume/steer/cancel. | Verified in [WorkshopFactory.test.ts](apps/server/src/WorkshopFactory.test.ts) and live Windows browser check (`echo factory-verification-ok` exited `0` inside isolated worktree). Automatic background multi-step chaining without user trigger and parallel multi-worktree integration remain deferred to later phases.                                                    |
-| D40–D42, D44, D54, D55      | [Migration 147_WorkshopFactory](apps/server/src/persistence/Migrations/147_WorkshopFactory.ts) persists factory runs and checkpoint events in SQLite. Startup hook `reconcileInterruptedOnStartup` transitions `running` runs to `interrupted` requiring fresh owner recovery approval. [RPC scopes](packages/contracts/src/clientRpcPermissions.ts) require `access:write`, `orchestration:read/operate`, and `source-control:write` plus host-bootstrap session check.                   | Verified in [RpcAuthorization.test.ts](apps/server/src/auth/RpcAuthorization.test.ts) (27 tests), [Migrations.test.ts](apps/server/src/persistence/Migrations.test.ts) (6 tests), and live Windows server-restart recovery in browser. Compiled Electron desktop bundles (`vp run build:desktop`, 6/6 targets). macOS runtime verification deferred until a Mac is available. |
+### Code Style Conventions
 
-### Phase 4 — Engineering governance
+- **Server:** Effect services using `Effect.fn("Service.operation")` with thin transport handlers (`docs/internals/02_effect-services.md`). No `any`; prefer inferred types.
+- **Contracts:** Wire schemas in `packages/contracts`; protected mutations declared in `CLIENT_GUARDED_RPC_SCOPES` and called via `createEnvironmentRpcCommand`.
+- **Web UI:** Reuse `apps/web/src/components/ui/*` without restyling primitives (`shadcn/no-restyle`). Derive state in render; avoid unnecessary `useEffect` syncs and continuously repainting animations. Keep all user-facing copy translated via `gt-react` (`docs/internals/14_i18n.md`).
+- **Comments:** Default to no comments; add a 1–4 line comment only for an invariant or external quirk code cannot show (`t3code/no-low-value-comments`).
 
-Implement skill management, skill allocation, composable repository profiles, enforceable policies, quality gates and independent verification.
+### Testing Strategy
 
-### Phase 5 — Supervision and observability
+- **Server unit & integration tests (`vp test run`):** Agent profile CRUD & scope isolation, predefined model validation (no silent fallback), Foreman pure-orchestrator guard & ephemeral general sub-agent tracking, loop/spend limit stops, server-side push/merge/destructive approval enforcement, crash-recovery reconciliation, and auto-wired graph link generation.
+- **Live browser walkthrough (`test-t3-app`):** End-to-end pass in the real web client using `Replay (dev)` verifying Dashboard, Group Chat, Agents (profile edit, personal tuning session, opened-sessions dropdown), and Session Graph layout, hierarchy, and ergonomics.
+- **Cross-platform:** Validate filesystem paths, Git worktrees, and recovery on Windows and macOS (web and desktop bundles).
 
-Implement the integrated factory dashboard, dynamic milestones, attention inbox, priority notifications, visual reports, resource monitoring and progressive diagnostics.
+---
 
-### Phase 6 — Portability and controlled learning
+## 5. Boundaries
 
-Implement approved knowledge synchronization, supported factory-run export/import, retention management and controlled improvement proposals.
+- **Always:**
+  - Keep native C3 Code UI and sidebar clean and untouched as the default everyday workflow.
+  - Validate every agent's predefined provider/model against `ProviderRegistry` and fail clearly if unavailable.
+  - Enforce push/merge/destructive approval gates, loop/spend limits, and project isolation on the server.
+  - Run concurrent editing sessions in isolated Git worktrees and commit locally only unless explicitly approved.
+  - Keep `vp run check <paths>`, targeted tests, and `vp run i18n:check` green on every slice.
+- **Ask first:**
+  - Adding any new production dependency.
+  - Modifying core non-Workshop C3 Code services or everyday chat/sidebar UX.
+  - Pushing, merging to the user's target branch, or running destructive Git/filesystem operations.
+- **Never:**
+  - Let the Foreman write application code directly (it is strictly an orchestrator).
+  - Silently switch providers/models or fall back to paid API usage.
+  - Leak project memory, sessions, or artifacts across projects.
+  - Re-introduce upfront interview forms, regex complexity scoring, 4-tier autonomy selectors, or token-gated manual snapshot transfer ceremonies.
+  - Write to the developer's live `~/.t3/userdata` database or commit scratch files/plans.
 
-### Phase 7 — Hardening and release
+---
 
-Complete cross-platform testing, security validation, recovery testing, migration testing, upstream compatibility checks, regression testing and documentation.
+## 6. Lean Implementation Roadmap
 
-## 14. Phase completion requirements
+Every phase leaves C3 Code working, verified, and free of legacy bloat:
 
-For each implementation phase:
+### Phase 1 — Agent Profiles, Starter Roster & Personal Tuning Sessions
 
-1. Confirm approved objectives and acceptance criteria.
-2. Inspect relevant existing implementation.
-3. Propose the smallest maintainable implementation.
-4. Obtain required architectural and dependency approvals.
-5. Implement incrementally.
-6. Execute applicable deterministic checks.
-7. Conduct independent verification where required.
-8. Investigate and resolve root causes of failures.
-9. Produce concise visual-first milestone evidence.
-10. Deliver verified local commits on an isolated branch.
-11. Update the requirement traceability matrix and implementation status.
+- SQLite migration + filesystem store for user-wide and project-specific agent profiles (`SOUL.md`, `USER.md`/`MEMORY.md`, progressive `SKILL.md`s, predefined provider/model).
+- Seed the 5 customizable starter agents (**Foreman**, **Task Evaluator / Project Manager**, **Backend Builder**, **Frontend Builder**, **Code Readability & Simplifier**).
+- Build the clean **Agents** tab inside `/factory`: create/edit profiles, launch each agent's personal tuning session, and track/render each agent's **opened-sessions dropdown**.
 
-Do not mark a phase complete based on implementation claims alone.
+### Phase 2 — Live Group Chat, Pure-Orchestrator Foreman & Hands-Off Execution
 
-Do not proceed through unresolved mandatory security, recovery or verification blockers.
+- Per-project **Group Chat** tab where users add/remove agents and talk directly to the Foreman to kick off work.
+- Foreman orchestration runtime: invokes Task Evaluator to assess whether orchestration is needed, delegates to suitable project agents (or spawns an ephemeral general sub-agent when none fits), runs coding sessions in isolated Git worktrees, routes changes through **Code Readability & Simplifier**, and tracks every opened session under its owning agent's dropdown.
+- Server-enforced pause gates (push/merge/destructive ops, spend/loop limits, product decisions, crash-recovery confirmation) with zero silent provider fallback.
 
-## 15. Communication requirements
+### Phase 3 — Per-Project Dashboard, Spend Tracking & Distilled Inbox
 
-Communicate with me as the product owner.
+- Clean **Dashboard** tab per project:
+  - Live session status list (agent, status, worktree/branch, click to open).
+  - Spend & token usage summary wired to C3 Code's `UsageService` / `usagePricing` (clearly marking measured vs. estimated).
+  - **Distilled Inbox** surfacing concise Group Chat takeaways, Foreman general sub-agent outputs, and actionable pause/approval items.
 
-Explain consequential technical decisions in understandable language.
+### Phase 4 — Clean Auto-Wired Session Graph & Legacy Cleanup
 
-Prefer diagrams, comparisons, mockups and concrete examples over unnecessarily lengthy theoretical explanations.
+- Update `/session-graph` to auto-wire live nodes and edges across both Factory agent sessions and normal C3 Code sessions, with lightweight click-to-open/steer (`WorkflowThreadPane`) and one-step session link/branch.
+- Remove replaced V1 artifacts (`FactoryNewRunForm.tsx`, `workshopFactoryPlan.ts`, `WorkshopGlobalKnowledge.tsx`, manual snapshot-review token ceremony in `WorkshopTransfers.ts` / `WorkshopInbox.tsx`, and unused V1 contract/UI code).
+- Run cross-platform verification (Windows + macOS web/desktop), `vp run i18n:check`, and `vp run check:changed`.
 
-Present related approval requests together.
+---
 
-Distinguish clearly between:
+## 7. Success Criteria
 
-- Approved requirements.
-- Verified repository findings.
-- Proposed implementation decisions.
-- Experimental results.
-- Assumptions.
-- Unresolved technical limitations.
+1. **Zero-friction start:** Opening `/factory` for a project lets you talk directly to the Foreman in Group Chat with no upfront wizard, form fields, or complexity scorer.
+2. **Customizable Hermes-style agents:** You can create/edit user-wide and project agents (`SOUL.md`, memory, progressive `SKILL.md`s, predefined provider/model), tune any agent in its personal session, and expand its dropdown to see every session it opened and what it did.
+3. **Pure-orchestrator Foreman + starter roster:** All 5 starter agents exist out of the box; the Foreman never edits project code directly, delegates to suitable project agents, and spawns an ephemeral general sub-agent (reporting output to the Dashboard) when no project agent fits.
+4. **Hands-off execution with hard safety gates:** Multi-agent work runs end-to-end in isolated Git worktrees (including Code Readability & Simplifier review) without manual per-step clicks, pausing only for external/irreversible actions, spend/loop limits, product decisions, or crash recovery.
+5. **High-signal visibility:** The per-project Dashboard accurately shows session status, `UsageService`-backed spend, and distilled Group Chat/sub-agent updates; the Session Graph automatically maps collaborating Factory and normal sessions with click-to-open/steer and zero snapshot-token ceremony.
+6. **Untouched everyday C3 Code:** Disabling Workshop or using normal chat leaves the default C3 Code sidebar and coding experience unchanged.
 
-Do not make consequential decisions silently.
+---
 
-## 16. Initial instruction
+## 8. Out of Scope (Deferred)
 
-Begin with Phase 0 only.
+Explicitly excluded from V2 so scope stays sharp:
 
-Inspect the existing T3 Code repository and establish its actual architecture.
+- Upfront interview forms, regex complexity scoring, and 4-tier autonomy selectors (replaced by Task Evaluator + Foreman in Group Chat).
+- Manual "Prepare → Review Token → Confirm" context-transfer snapshot ceremony (replaced by auto-wired Session Graph + lightweight one-step links).
+- Hermes external messaging gateways (Telegram, Discord, WhatsApp, Slack) and RL/training pipelines.
+- Composable AI/ML and Data engineering repository profiles (covered cleanly by customizable user/project agents and skills instead).
+- Private Git synchronization for global knowledge repos.
+- Factory run export/import bundles.
+- LangGraph evaluation or external workflow engines.
+- Native mobile UI (`apps/mobile`, `apps/mobile-nitro`) for Factory and Session Graph.
 
-Identify what can be reused, what must be extended and what cannot yet be supported.
+---
 
-Prepare the repository assessment, proposed architecture and T3 Code durability feasibility experiment plan.
+## 9. Open Questions (Resolve Before Phase 1 Implementation)
 
-Ask for approval before adding dependencies or making consequential architectural changes.
-
-Do not start implementing the entire workshop.
-
-The immediate objective is to establish a technically validated, maintainable foundation for the approved product vision.
+1. **Starter agent model assignment on first launch:** When a starter agent has no model assigned yet, should `/factory` show a one-line prompt on the agent/roster bar to pick a provider/model before it can run (recommended — zero silent defaults), or let the user set a single default model preference that pre-fills unassigned starter profiles?
+2. **Task Evaluator flow:** Should the Foreman always consult **Task Evaluator / Project Manager** first on new Group Chat goals (allowing it to say "no orchestration needed — run a single general/specialist session"), or only when the Foreman considers the task multi-step?
