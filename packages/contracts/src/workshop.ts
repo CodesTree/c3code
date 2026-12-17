@@ -106,7 +106,12 @@ const Summary = Schema.Struct({
 });
 export type WorkshopSummary = typeof Summary.Type;
 
-export const WorkshopGraphLinkOrigin = Schema.Literals(["transfer", "dropped", "handoff"]);
+export const WorkshopGraphLinkOrigin = Schema.Literals([
+  "transfer",
+  "dropped",
+  "handoff",
+  "agent_message",
+]);
 export type WorkshopGraphLinkOrigin = typeof WorkshopGraphLinkOrigin.Type;
 
 const GraphLink = Schema.Struct({

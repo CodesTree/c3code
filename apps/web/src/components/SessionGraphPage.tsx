@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId, WorkshopPendingReview } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
+import { ChevronLeftIcon, ChevronRightIcon, SearchIcon, XIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { WorkshopGlobalKnowledge } from "./WorkshopGlobalKnowledge";
@@ -22,7 +23,7 @@ import {
   type GraphTransferEdge,
 } from "./sessionGraph";
 import { Button } from "./ui/button";
-import { Input } from "./ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "./ui/select";
 import { SidebarInset, SidebarTrigger } from "./ui/sidebar";
 import WorkflowThreadPane from "./workflows/WorkflowThreadPane";
@@ -153,7 +154,9 @@ export default function SessionGraphPage() {
       <WorkspacePageHeader electron={isElectron} className="border-b">
         <SidebarTrigger />
         <h1 className="text-sm font-medium">{gt`Session graph`}</h1>
-        <span className="text-xs text-muted-foreground">{nodes.length}</span>
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {nodes.length === 1 ? gt`1 session` : gt`${nodes.length} sessions`}
+        </span>
       </WorkspacePageHeader>
       <div className="flex min-h-0 flex-1">
         <div
@@ -161,7 +164,11 @@ export default function SessionGraphPage() {
             active ? "hidden min-w-0 flex-1 flex-col lg:flex" : "flex min-w-0 flex-1 flex-col"
           }
         >
-          <div className="flex flex-wrap items-center gap-2 border-b p-2">
+          <WorkshopGlobalKnowledge
+            key={knowledgeEnvId ?? "none"}
+            environmentId={knowledgeEnvId}
+            enabled={inbox}
+          >
             <Select
               value={scope}
               onValueChange={(value) => {
@@ -171,7 +178,7 @@ export default function SessionGraphPage() {
                 setSelection(null);
               }}
             >
-              <SelectTrigger size="sm" className="max-w-60" aria-label={gt`Project`}>
+              <SelectTrigger size="sm" className="w-full sm:w-52" aria-label={gt`Project`}>
                 <SelectValue>
                   {scope ? (projects.get(scope) ?? gt`Unavailable`) : gt`All projects`}
                 </SelectValue>
@@ -185,8 +192,11 @@ export default function SessionGraphPage() {
                 ))}
               </SelectPopup>
             </Select>
-            <div className="min-w-36 flex-1">
-              <Input
+            <InputGroup className="w-full sm:w-64">
+              <InputGroupAddon align="inline-start">
+                <SearchIcon className="text-muted-foreground" />
+              </InputGroupAddon>
+              <InputGroupInput
                 size="sm"
                 type="search"
                 aria-label={gt`Search threads`}
@@ -198,41 +208,60 @@ export default function SessionGraphPage() {
                   setSelection(null);
                 }}
               />
-            </div>
+              {query && (
+                <InputGroupAddon align="inline-end">
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt`Clear search`}
+                    onClick={() => {
+                      setQuery("");
+                      setPage(0);
+                      setSelection(null);
+                    }}
+                  >
+                    <XIcon />
+                  </Button>
+                </InputGroupAddon>
+              )}
+            </InputGroup>
             {!inbox && (
               <span className="text-xs text-muted-foreground">
                 {gt`Enable Context inbox in Labs to connect sessions and inspect shared context.`}
               </span>
             )}
             {last > 0 && (
-              <>
+              <div className="flex items-center gap-1" role="group" aria-label={gt`Pagination`}>
                 <Button
-                  size="sm"
+                  size="icon-sm"
                   variant="ghost"
+                  aria-label={gt`Previous page`}
                   disabled={!current}
                   onClick={() => {
                     setPage(current - 1);
                     setSelection(null);
                   }}
-                >{gt`Previous`}</Button>
-                <span className="text-xs">
+                >
+                  <ChevronLeftIcon />
+                </Button>
+                <span className="px-1 text-xs tabular-nums text-muted-foreground">
                   {current + 1} / {last + 1}
                 </span>
                 <Button
-                  size="sm"
+                  size="icon-sm"
                   variant="ghost"
+                  aria-label={gt`Next page`}
                   disabled={current === last}
                   onClick={() => {
                     setPage(current + 1);
                     setSelection(null);
                   }}
-                >{gt`Next`}</Button>
-              </>
+                >
+                  <ChevronRightIcon />
+                </Button>
+              </div>
             )}
-          </div>
-          {inbox && knowledgeEnvId && (
-            <WorkshopGlobalKnowledge key={knowledgeEnvId} environmentId={knowledgeEnvId} />
-          )}
+          </WorkshopGlobalKnowledge>
           {inbox && reviews.length > 0 && (
             <div
               role="status"
@@ -320,10 +349,13 @@ export default function SessionGraphPage() {
             <div className="flex items-center gap-2 border-b p-2">
               <Button
                 variant="ghost"
-                size="sm"
+                size="icon-sm"
+                aria-label={gt`Close`}
                 onClick={() => setSelection(null)}
-              >{gt`Close`}</Button>
-              <span className="flex-1 truncate text-sm">{active.thread.title}</span>
+              >
+                <XIcon />
+              </Button>
+              <span className="flex-1 truncate text-sm font-medium">{active.thread.title}</span>
               <Button
                 variant="outline"
                 size="sm"
@@ -349,6 +381,29 @@ export default function SessionGraphPage() {
                   setQuery("");
                   setPage(Math.floor(targetEntry.index / pageSize));
                   setSelection({ key: targetEntry.node.key });
+                }}
+                onConnectPair={(sourceThreadId, targetThreadId) => {
+                  const sourceEntry = sources.get(
+                    graphKey(active.thread.environmentId, sourceThreadId),
+                  );
+                  const targetEntry = sources.get(
+                    graphKey(active.thread.environmentId, targetThreadId),
+                  );
+                  if (
+                    !sourceEntry ||
+                    !targetEntry ||
+                    sourceEntry.node.projectKey !== targetEntry.node.projectKey
+                  ) {
+                    return;
+                  }
+                  const nextNonce = intentNonce + 1;
+                  setIntentNonce(nextNonce);
+                  setQuery("");
+                  setPage(Math.floor(sourceEntry.index / pageSize));
+                  setSelection({
+                    key: sourceEntry.node.key,
+                    connect: { targetId: targetEntry.node.thread.id, nonce: nextNonce },
+                  });
                 }}
                 onRecords={() => setRevision((value) => value + 1)}
               />

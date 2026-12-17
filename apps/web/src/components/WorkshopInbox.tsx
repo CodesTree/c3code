@@ -27,6 +27,7 @@ export function WorkshopInbox({
   connectTarget,
   focusPeer,
   onSelectThread,
+  onConnectPair,
   onRecords,
 }: {
   thread: ThreadShell;
@@ -35,6 +36,7 @@ export function WorkshopInbox({
   connectTarget: { targetId: ThreadId; nonce: number } | undefined;
   focusPeer: { peerId: ThreadId; nonce: number } | undefined;
   onSelectThread: (threadId: ThreadId) => void;
+  onConnectPair: (sourceThreadId: ThreadId, targetThreadId: ThreadId) => void;
   onRecords: () => void;
 }) {
   const gt = useGT();
@@ -184,11 +186,13 @@ export function WorkshopInbox({
     transfer: gt`Manual transfer`,
     dropped: gt`Dropped context`,
     handoff: gt`Agent handoff`,
+    agent_message: gt`Agent message`,
   };
   const originBadgeClasses: Record<WorkshopGraphLinkOrigin, string> = {
     transfer: "bg-primary/10 text-primary",
     dropped: "bg-success/10 text-success",
     handoff: "bg-info/10 text-info",
+    agent_message: "bg-warning/10 text-warning",
   };
   const detail = data?.detail;
   const records = review
@@ -235,9 +239,22 @@ export function WorkshopInbox({
             <div className="space-y-2 rounded-lg border bg-muted/20 p-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-medium">{gt`Connected context`}</span>
+                {peerFilter !== null &&
+                  incomingContext.length > 0 &&
+                  outgoingContext.length > 0 && (
+                    <span className="rounded bg-info/15 px-1.5 py-0.5 text-2xs font-medium text-info">
+                      ⇄ {gt`Bidirectional`}
+                    </span>
+                  )}
                 {peerFilter !== null && (
                   <>
                     <span className="text-xs text-muted-foreground">· {title(peerFilter)}</span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => onConnectPair(threadId, peerFilter)}
+                    >{gt`Send context back`}</Button>
                     <Button
                       size="sm"
                       variant="ghost"
@@ -526,6 +543,16 @@ export function WorkshopInbox({
                     disabled={busy}
                     onClick={() => void run({ type: "inspect", id: row.id })}
                   >{gt`Inspect`}</Button>
+                  {row.status === "delivered" && row.target !== null && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => {
+                        if (row.target) onConnectPair(row.target, row.source);
+                      }}
+                    >{gt`Send context back`}</Button>
+                  )}
                   {row.source === threadId && (
                     <Button
                       size="sm"

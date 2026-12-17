@@ -236,6 +236,23 @@ export const make = Effect.gen(function* () {
             AND s.archived_at IS NULL AND s.deleted_at IS NULL
             AND t.archived_at IS NULL AND t.deleted_at IS NULL
           ORDER BY ct.updated_at DESC LIMIT 200`;
+        const agentMessageRows = yield* sql<RawLinkRow>`
+          SELECT t.project_id AS projectId, s.thread_id AS source, t.thread_id AS target,
+            m.created_at AS at,
+            substr(coalesce(nullif(trim(json_extract(m.payload_json, '$.text')), ''), 'Agent message'), 1, 160) AS summary
+          FROM orchestration_v2_projection_messages m
+          JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
+          JOIN projection_projects p ON p.project_id = t.project_id
+          JOIN orchestration_v2_projection_threads s
+            ON s.thread_id = json_extract(m.payload_json, '$.senderThreadId')
+            AND s.project_id = t.project_id
+          WHERE m.streaming = 0
+            AND json_extract(m.payload_json, '$.senderThreadId') IS NOT NULL
+            AND s.thread_id <> t.thread_id ${scopeT}
+            AND p.archived_at IS NULL AND p.deleted_at IS NULL
+            AND s.archived_at IS NULL AND s.deleted_at IS NULL
+            AND t.archived_at IS NULL AND t.deleted_at IS NULL
+          ORDER BY m.created_at DESC LIMIT 200`;
 
         const aggregated = new Map<
           string,
@@ -271,6 +288,7 @@ export const make = Effect.gen(function* () {
         collectLinks(transferRows, "transfer");
         collectLinks(droppedRows, "dropped");
         collectLinks(handoffRows, "handoff");
+        collectLinks(agentMessageRows, "agent_message");
 
         const links: WorkshopGraphLink[] = [...aggregated.values()]
           .toSorted((a, b) => b.latestAt.localeCompare(a.latestAt))
@@ -521,6 +539,30 @@ export const make = Effect.gen(function* () {
         AND s.archived_at IS NULL AND s.deleted_at IS NULL
         AND t.archived_at IS NULL AND t.deleted_at IS NULL
       ORDER BY ct.updated_at DESC LIMIT 100`;
+    const agentMessageContextRows = yield* sql<{
+      readonly messageId: string;
+      readonly source: ThreadId;
+      readonly target: ThreadId;
+      readonly senderTitle: string | null;
+      readonly preview: string | null;
+      readonly createdAt: string;
+    }>`
+      SELECT m.message_id AS messageId, s.thread_id AS source, t.thread_id AS target,
+        s.title AS senderTitle,
+        substr(nullif(trim(json_extract(m.payload_json, '$.text')), ''), 1, 240) AS preview,
+        m.created_at AS createdAt
+      FROM orchestration_v2_projection_messages m
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id AND t.project_id = ${projectId}
+      JOIN orchestration_v2_projection_threads s
+        ON s.thread_id = json_extract(m.payload_json, '$.senderThreadId')
+        AND s.project_id = ${projectId}
+      WHERE m.streaming = 0
+        AND json_extract(m.payload_json, '$.senderThreadId') IS NOT NULL
+        AND s.thread_id <> t.thread_id
+        AND (t.thread_id = ${threadId} OR s.thread_id = ${threadId})
+        AND s.archived_at IS NULL AND s.deleted_at IS NULL
+        AND t.archived_at IS NULL AND t.deleted_at IS NULL
+      ORDER BY m.created_at DESC LIMIT 100`;
 
     const heldContext: WorkshopHeldContextItem[] = [
       ...records
@@ -557,6 +599,18 @@ export const make = Effect.gen(function* () {
         target: row.target,
         kind: row.kind,
         title: row.strategy ? `${row.kind} (${row.strategy})` : row.kind,
+        preview: row.preview,
+        createdAt: row.createdAt,
+        transferId: null,
+      })),
+      ...agentMessageContextRows.map((row) => ({
+        id: `agent_message:${row.messageId}`.slice(0, 200),
+        origin: "agent_message" as const,
+        direction: (row.target === threadId ? "incoming" : "outgoing") as "incoming" | "outgoing",
+        source: row.source,
+        target: row.target,
+        kind: "agent_message",
+        title: row.senderTitle && row.senderTitle.trim() ? row.senderTitle.trim() : row.source,
         preview: row.preview,
         createdAt: row.createdAt,
         transferId: null,

@@ -459,6 +459,64 @@ it.effect(
         listA.heldContext.find((item) => item.direction === "outgoing")?.origin,
         "dropped",
       );
+
+      // Bidirectional direct agent-to-agent messages (a -> b and b -> a) plus a cross-project message (c -> b) that must be ignored.
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES
+          ('m-agent-ab','b','user',0,'2026-12-17T01:10:00Z','2026-12-17T01:10:00Z',${JSON.stringify(
+            {
+              text: "Please review the schema contract from Research thread.",
+              senderThreadId: "a",
+              createdBy: "agent",
+              creationSource: "mcp",
+            },
+          )}),
+          ('m-agent-ba','a','user',0,'2026-12-17T01:12:00Z','2026-12-17T01:12:00Z',${JSON.stringify(
+            {
+              text: "Contract looks good; updated tests in Implementation thread.",
+              senderThreadId: "b",
+              createdBy: "agent",
+              creationSource: "mcp",
+            },
+          )}),
+          ('m-agent-cb','b','user',0,'2026-12-17T01:13:00Z','2026-12-17T01:13:00Z',${JSON.stringify(
+            {
+              text: "Cross-project leak attempt",
+              senderThreadId: "c",
+              createdBy: "agent",
+              creationSource: "mcp",
+            },
+          )})`;
+
+      const overviewAfterAgent = yield* session({ action: { type: "overview", projectId: p1 } });
+      const agentLinks = overviewAfterAgent.links.filter((l) => l.origin === "agent_message");
+      assert.lengthOf(agentLinks, 2);
+      assert.isDefined(
+        agentLinks.find(
+          (l) => l.source === a && l.target === b && l.latestSummary?.includes("schema contract"),
+        ),
+      );
+      assert.isDefined(
+        agentLinks.find(
+          (l) => l.source === b && l.target === a && l.latestSummary?.includes("updated tests"),
+        ),
+      );
+
+      const listBAfterAgent = yield* session({
+        projectId: p1,
+        threadId: b,
+        action: { type: "list" },
+      });
+      const bAgentItems = listBAfterAgent.heldContext.filter(
+        (item) => item.origin === "agent_message",
+      );
+      assert.lengthOf(bAgentItems, 2);
+      assert.isDefined(
+        bAgentItems.find((item) => item.direction === "incoming" && item.source === a),
+      );
+      assert.isDefined(
+        bAgentItems.find((item) => item.direction === "outgoing" && item.target === a),
+      );
     }).pipe(
       Effect.provide(
         Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), NodeCrypto.layer),

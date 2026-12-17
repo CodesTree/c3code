@@ -1,17 +1,32 @@
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import type { WorkshopGraphLinkOrigin } from "@t3tools/contracts";
 import { useGT } from "gt-react";
+import {
+  Link2Icon,
+  ListIcon,
+  MinusIcon,
+  NetworkIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  Undo2Icon,
+  XIcon,
+} from "lucide-react";
 import { useRef, useState } from "react";
 
 import { threadContextDropTargetProps, useThreadContextDrop } from "./chat/threadContextDrag";
 import {
+  computeEdgeGeometry,
+  computePreviewWire,
+  computeTransferWireGeometry,
   findDropConnectTarget,
-  GRAPH_NODE_HEIGHT,
-  GRAPH_NODE_WIDTH,
+  findWireConnectTarget,
   graphEdges,
   graphKey,
+  nodeInputPort,
+  nodeOutputPort,
   summarizeNodeConnections,
   whiteboardCanvasStyle,
+  type GraphPoint,
   type GraphTransferEdge,
   type graphNodes,
   type NodeConnectionSummary,
@@ -71,7 +86,6 @@ function originVisual(origin: WorkshopGraphLinkOrigin) {
       colorClass: "text-success",
       badgeClass: "border-success/50 bg-background text-success hover:bg-success/10",
       dashArray: "2 3",
-      offset: -12,
     };
   }
   if (origin === "handoff") {
@@ -79,43 +93,19 @@ function originVisual(origin: WorkshopGraphLinkOrigin) {
       colorClass: "text-info",
       badgeClass: "border-info/50 bg-background text-info hover:bg-info/10",
       dashArray: "8 3 2 3",
-      offset: 12,
+    };
+  }
+  if (origin === "agent_message") {
+    return {
+      colorClass: "text-warning",
+      badgeClass: "border-warning/50 bg-background text-warning hover:bg-warning/10",
+      dashArray: undefined,
     };
   }
   return {
     colorClass: "text-primary",
     badgeClass: "border-primary/50 bg-background text-primary hover:bg-primary/10",
-    dashArray: "5 3",
-    offset: 0,
-  };
-}
-
-function computeEdgeGeometry(
-  a: { readonly x: number; readonly y: number },
-  b: { readonly x: number; readonly y: number },
-  shift: number,
-  extraRight: number,
-) {
-  if (a.y + 120 <= b.y) {
-    const startX = a.x + GRAPH_NODE_WIDTH / 2 + shift;
-    const startY = a.y + GRAPH_NODE_HEIGHT;
-    const midY = startY + 16;
-    const endX = b.x + GRAPH_NODE_WIDTH / 2 + shift;
-    return {
-      d: `M${startX} ${startY} v16 H${endX} V${b.y} m-5 -6 l5 6 5 -6`,
-      labelX: (startX + endX) / 2,
-      labelY: midY,
-    };
-  }
-  const startX = a.x + GRAPH_NODE_WIDTH;
-  const startY = a.y + GRAPH_NODE_HEIGHT / 2 + shift;
-  const bendX = startX + 12 + extraRight;
-  const midY = b.y - 16 + shift;
-  const endX = b.x + GRAPH_NODE_WIDTH / 2 + shift;
-  return {
-    d: `M${startX} ${startY} h${12 + extraRight} V${midY} H${endX} V${b.y} m-5 -6 l5 6 5 -6`,
-    labelX: (bendX + endX) / 2,
-    labelY: midY,
+    dashArray: "6 3",
   };
 }
 
@@ -134,11 +124,19 @@ function GraphNodeCard({
   isConnectSource,
   isConnectDisabled,
   isDropTarget,
+  isWireSource,
+  isWireTarget,
+  wireEligiblePort,
   canConnect,
   statusLabel,
   statusDotClass,
   connectionSummary,
   onDropSidebarThread,
+  onPortPointerDown,
+  onPortPointerMove,
+  onPortPointerUp,
+  onPortLostPointerCapture,
+  onPortKeyDown,
   onKeyDown,
   onPointerDown,
   onPointerMove,
@@ -147,17 +145,28 @@ function GraphNodeCard({
   onClick,
 }: {
   node: GraphNodeItem;
-  point: { readonly x: number; readonly y: number } | undefined;
+  point: GraphPoint | undefined;
   list: boolean;
   selected: boolean;
   isConnectSource: boolean;
   isConnectDisabled: boolean;
   isDropTarget: boolean;
+  isWireSource: "output" | "input" | null;
+  isWireTarget: boolean;
+  wireEligiblePort: "output" | "input" | null;
   canConnect: boolean;
   statusLabel: string;
   statusDotClass: string;
   connectionSummary: NodeConnectionSummary | undefined;
   onDropSidebarThread: (sourceKey: string, targetKey: string) => void;
+  onPortPointerDown: (
+    port: "output" | "input",
+    event: React.PointerEvent<HTMLButtonElement>,
+  ) => void;
+  onPortPointerMove: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  onPortPointerUp: () => void;
+  onPortLostPointerCapture: () => void;
+  onPortKeyDown: (port: "output" | "input", event: React.KeyboardEvent<HTMLButtonElement>) => void;
   onKeyDown: React.KeyboardEventHandler<HTMLButtonElement>;
   onPointerDown: React.PointerEventHandler<HTMLButtonElement>;
   onPointerMove: React.PointerEventHandler<HTMLButtonElement>;
@@ -179,22 +188,24 @@ function GraphNodeCard({
 
   const heldCount = connectionSummary?.incomingCount ?? 0;
   const sharedCount = connectionSummary?.outgoingCount ?? 0;
+  const bidirectionalCount = connectionSummary?.bidirectionalPeers ?? 0;
 
-  return (
+  const cardButton = (
     <button
       ref={buttonRef}
       type="button"
       {...(canConnect ? threadContextDropTargetProps() : {})}
       aria-pressed={selected}
       disabled={isConnectDisabled}
-      className={`flex cursor-pointer flex-col justify-center gap-1 select-none rounded-xl border bg-card/95 px-3 text-start shadow-sm transition-[border-color,background-color,box-shadow,opacity] hover:border-primary/70 hover:bg-card focus-visible:ring-2 focus-visible:ring-inset aria-pressed:border-primary aria-pressed:bg-accent/50 aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-primary/40 data-[thread-context-over=true]:border-primary data-[thread-context-over=true]:bg-primary/10 data-[thread-context-over=true]:ring-2 data-[thread-context-over=true]:ring-primary disabled:cursor-not-allowed disabled:opacity-40 ${
-        isDropTarget
+      className={`flex cursor-pointer flex-col justify-center gap-1 select-none rounded-xl border bg-card/95 px-3.5 text-start shadow-sm transition-[border-color,background-color,box-shadow,opacity] hover:border-primary/70 hover:bg-card focus-visible:ring-2 focus-visible:ring-inset aria-pressed:border-primary aria-pressed:bg-accent/50 aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-primary/40 data-[thread-context-over=true]:border-primary data-[thread-context-over=true]:bg-primary/10 data-[thread-context-over=true]:ring-2 data-[thread-context-over=true]:ring-primary disabled:cursor-not-allowed disabled:opacity-40 ${
+        isDropTarget || isWireTarget
           ? "border-primary bg-primary/10 ring-2 ring-primary"
-          : isConnectSource
+          : isConnectSource || isWireSource !== null
             ? "border-primary bg-primary/10 ring-2 ring-primary/80"
-            : "border-border/80"
-      } ${list ? "py-2" : "absolute h-24 w-56"}`}
-      style={!list && point ? { left: point.x, top: point.y } : undefined}
+            : wireEligiblePort !== null
+              ? "border-primary/50"
+              : "border-border/80"
+      } ${list ? "w-full py-2" : "h-full w-full"}`}
       onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -212,9 +223,19 @@ function GraphNodeCard({
       </span>
       <span className="flex w-full items-center gap-1.5 text-xs text-muted-foreground">
         <span className={`size-2 shrink-0 rounded-full ${statusDotClass}`} />
-        <span className="truncate">{isDropTarget ? gt`Drop to connect` : statusLabel}</span>
-        {(heldCount > 0 || sharedCount > 0) && !isDropTarget && (
-          <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs tabular-nums">
+        <span className="truncate">
+          {isWireTarget ? gt`Release to connect` : isDropTarget ? gt`Drop to connect` : statusLabel}
+        </span>
+        {(heldCount > 0 || sharedCount > 0) && !isDropTarget && !isWireTarget && (
+          <span className="ms-auto flex shrink-0 items-center gap-1 text-2xs tabular-nums">
+            {bidirectionalCount > 0 && (
+              <span
+                className="rounded bg-info/15 px-1 py-0.5 text-info"
+                aria-label={gt`Bidirectional session connection`}
+              >
+                ⇄
+              </span>
+            )}
             {heldCount > 0 && (
               <span
                 className="rounded bg-primary/10 px-1 py-0.5 text-primary"
@@ -235,6 +256,84 @@ function GraphNodeCard({
         )}
       </span>
     </button>
+  );
+
+  if (list) return cardButton;
+
+  const inputPortActive =
+    isWireSource === "input" || (isWireTarget && wireEligiblePort === "input");
+  const outputPortActive =
+    isWireSource === "output" || (isWireTarget && wireEligiblePort === "output");
+
+  return (
+    <div
+      className="group absolute h-24 w-56"
+      style={point ? { left: point.x, top: point.y } : undefined}
+    >
+      {cardButton}
+      {canConnect && (
+        <>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={gt`Input port for ${node.thread.title}`}
+                  className={`absolute -left-2.5 top-1/2 z-10 flex size-5 -translate-y-1/2 cursor-crosshair items-center justify-center rounded-full border-2 shadow-xs transition-[transform,border-color,background-color,box-shadow] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
+                    inputPortActive
+                      ? "scale-125 border-primary bg-primary text-primary-foreground"
+                      : wireEligiblePort === "input"
+                        ? "scale-110 border-primary bg-primary/15 text-primary"
+                        : heldCount > 0
+                          ? "border-primary/70 bg-background text-primary hover:scale-125 hover:border-primary hover:bg-primary/15"
+                          : "border-muted-foreground/50 bg-background text-muted-foreground hover:scale-125 hover:border-primary hover:bg-primary/15 hover:text-primary"
+                  }`}
+                  onPointerDown={(event) => onPortPointerDown("input", event)}
+                  onPointerMove={onPortPointerMove}
+                  onPointerUp={onPortPointerUp}
+                  onLostPointerCapture={onPortLostPointerCapture}
+                  onKeyDown={(event) => onPortKeyDown("input", event)}
+                >
+                  <span className="size-1.5 rounded-full bg-current" />
+                </button>
+              }
+            />
+            <TooltipPopup side="left">
+              {gt`Input port: drop a wire here or drag to a source session`}
+            </TooltipPopup>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={gt`Output port for ${node.thread.title}`}
+                  className={`absolute -right-2.5 top-1/2 z-10 flex size-5 -translate-y-1/2 cursor-crosshair items-center justify-center rounded-full border-2 shadow-xs transition-[transform,border-color,background-color,box-shadow] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
+                    outputPortActive
+                      ? "scale-125 border-primary bg-primary text-primary-foreground"
+                      : wireEligiblePort === "output"
+                        ? "scale-110 border-primary bg-primary/15 text-primary"
+                        : sharedCount > 0
+                          ? "border-primary/70 bg-background text-primary hover:scale-125 hover:border-primary hover:bg-primary/15"
+                          : "border-muted-foreground/50 bg-background text-muted-foreground hover:scale-125 hover:border-primary hover:bg-primary/15 hover:text-primary"
+                  }`}
+                  onPointerDown={(event) => onPortPointerDown("output", event)}
+                  onPointerMove={onPortPointerMove}
+                  onPointerUp={onPortPointerUp}
+                  onLostPointerCapture={onPortLostPointerCapture}
+                  onKeyDown={(event) => onPortKeyDown("output", event)}
+                >
+                  <span className="size-1.5 rounded-full bg-current" />
+                </button>
+              }
+            />
+            <TooltipPopup side="right">
+              {gt`Output port: drag wire to another session to share context`}
+            </TooltipPopup>
+          </Tooltip>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -266,7 +365,28 @@ export function GraphCanvas({
   const [connectMode, setConnectMode] = useState(false);
   const [connectSourceKey, setConnectSourceKey] = useState<string | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+  const [wirePreview, setWirePreview] = useState<{
+    readonly sourceKey: string;
+    readonly sourceProjectKey: string;
+    readonly port: "output" | "input";
+    readonly anchor: GraphPoint;
+    readonly cursor: GraphPoint;
+    readonly targetKey: string | null;
+  } | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pan = useRef<{ x: number; y: number } | null>(null);
+  const wireDrag = useRef<{
+    readonly sourceKey: string;
+    readonly sourceProjectKey: string;
+    readonly port: "output" | "input";
+    readonly anchor: GraphPoint;
+    readonly startClientX: number;
+    readonly startClientY: number;
+    readonly startScrollLeft: number;
+    readonly startScrollTop: number;
+    moved: boolean;
+    targetKey: string | null;
+  } | null>(null);
   const drag = useRef<{
     key: string;
     projectKey: string;
@@ -307,22 +427,166 @@ export function GraphCanvas({
     transfer: gt`Context transfer`,
     dropped: gt`Dropped context`,
     handoff: gt`Agent handoff`,
+    agent_message: gt`Agent message`,
   };
 
   const nodeByKey = new Map(nodes.map((node) => [node.key, node]));
   const points = new Map(
     nodes.map(({ key }, i) => [
       key,
-      layout.get(key) ?? { x: 24 + (i % 3) * 280, y: 32 + Math.floor(i / 3) * 144 },
+      layout.get(key) ?? { x: 56 + (i % 3) * 300, y: 36 + Math.floor(i / 3) * 164 },
     ]),
   );
   const connectionSummaries = summarizeNodeConnections(transfers);
   const lineageEdges = graphEdges(nodes);
-  const width = Math.max(...Array.from(points.values(), (p) => p.x)) + 248;
-  const height = Math.max(...Array.from(points.values(), (p) => p.y)) + 128;
+
+  const pairCounts = new Map<string, number>();
+  for (const edge of transfers) {
+    const pairKey = `${edge.from}\0${edge.to}`;
+    pairCounts.set(pairKey, (pairCounts.get(pairKey) ?? 0) + 1);
+  }
+  const pairSeen = new Map<string, number>();
+  const transferWires = transfers.flatMap((edge) => {
+    const a = points.get(edge.from);
+    const b = points.get(edge.to);
+    if (!a || !b) return [];
+    const pairKey = `${edge.from}\0${edge.to}`;
+    const laneIndex = pairSeen.get(pairKey) ?? 0;
+    pairSeen.set(pairKey, laneIndex + 1);
+    const laneCount = pairCounts.get(pairKey) ?? 1;
+    const isBidirectional = pairCounts.has(`${edge.to}\0${edge.from}`);
+    const geometry = computeTransferWireGeometry(a, b, {
+      laneIndex,
+      laneCount,
+      isBidirectional,
+    });
+    return [{ edge, geometry, isBidirectional }];
+  });
+
+  const width = Math.max(
+    ...Array.from(points.values(), (p) => p.x + 288),
+    ...transferWires.map((w) => w.geometry.maxX),
+    wirePreview ? wirePreview.cursor.x + 64 : 0,
+  );
+  const height = Math.max(
+    ...Array.from(points.values(), (p) => p.y + 160),
+    ...transferWires.map((w) => w.geometry.maxY),
+    wirePreview ? wirePreview.cursor.y + 64 : 0,
+  );
 
   const activeConnectSource = connectSourceKey ? nodeByKey.get(connectSourceKey) : undefined;
   const effectiveConnectMode = canConnect && connectMode;
+
+  function startPortWireDrag(
+    node: GraphNodeItem,
+    point: GraphPoint | undefined,
+    port: "output" | "input",
+    event: React.PointerEvent<HTMLButtonElement>,
+  ) {
+    if (list || !point || !canConnect || event.button !== 0 || event.pointerType === "touch") {
+      return;
+    }
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const anchor = port === "output" ? nodeOutputPort(point) : nodeInputPort(point);
+    const scrollArea = scrollContainerRef.current;
+    wireDrag.current = {
+      sourceKey: node.key,
+      sourceProjectKey: node.projectKey,
+      port,
+      anchor,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startScrollLeft: scrollArea?.scrollLeft ?? 0,
+      startScrollTop: scrollArea?.scrollTop ?? 0,
+      moved: false,
+      targetKey: null,
+    };
+    setWirePreview({
+      sourceKey: node.key,
+      sourceProjectKey: node.projectKey,
+      port,
+      anchor,
+      cursor: anchor,
+      targetKey: null,
+    });
+  }
+
+  function movePortWireDrag(event: React.PointerEvent<HTMLButtonElement>) {
+    const active = wireDrag.current;
+    if (!active || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    event.stopPropagation();
+    const dx = event.clientX - active.startClientX;
+    const dy = event.clientY - active.startClientY;
+    if (!active.moved) {
+      if (Math.hypot(dx, dy) < 4) return;
+      active.moved = true;
+    }
+    const scale = zoom / 100;
+    const scrollArea = scrollContainerRef.current;
+    const scrollDx = (scrollArea?.scrollLeft ?? 0) - active.startScrollLeft;
+    const scrollDy = (scrollArea?.scrollTop ?? 0) - active.startScrollTop;
+    const cursor = {
+      x: Math.max(0, active.anchor.x + (dx + scrollDx) / scale),
+      y: Math.max(0, active.anchor.y + (dy + scrollDy) / scale),
+    };
+    const targetKey = findWireConnectTarget(
+      active.sourceKey,
+      active.sourceProjectKey,
+      cursor,
+      nodes,
+      points,
+      active.port,
+    );
+    active.targetKey = targetKey;
+    setWirePreview({
+      sourceKey: active.sourceKey,
+      sourceProjectKey: active.sourceProjectKey,
+      port: active.port,
+      anchor: active.anchor,
+      cursor,
+      targetKey,
+    });
+  }
+
+  function finishPortWireDrag() {
+    const active = wireDrag.current;
+    if (!active) return;
+    wireDrag.current = null;
+    setWirePreview(null);
+    if (active.moved && active.targetKey) {
+      if (active.port === "output") {
+        onConnect(active.sourceKey, active.targetKey);
+      } else {
+        onConnect(active.targetKey, active.sourceKey);
+      }
+      return;
+    }
+    if (!active.moved && canConnect) {
+      setConnectMode(true);
+      setConnectSourceKey(active.sourceKey);
+    }
+  }
+
+  function handlePortKeyDown(
+    node: GraphNodeItem,
+    _port: "output" | "input",
+    event: React.KeyboardEvent<HTMLButtonElement>,
+  ) {
+    if (event.key === "Escape") {
+      wireDrag.current = null;
+      setWirePreview(null);
+      setConnectMode(false);
+      setConnectSourceKey(null);
+      return;
+    }
+    if ((event.key === "Enter" || event.key === " ") && canConnect) {
+      event.preventDefault();
+      event.stopPropagation();
+      setConnectMode(true);
+      setConnectSourceKey(node.key);
+    }
+  }
 
   function finishDrag() {
     const activeDrag = drag.current;
@@ -371,29 +635,39 @@ export function GraphCanvas({
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-1 border-b bg-background/80 px-2 py-1">
-        <Button size="sm" variant="ghost" onClick={() => setList(!list)}>
-          {list ? gt`Session graph` : gt`List`}
-        </Button>
-        {canConnect && (
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 border-b bg-background/80 px-3 py-1.5">
+        <div className="flex items-center gap-1">
           <Button
             size="sm"
-            variant={effectiveConnectMode ? "default" : "ghost"}
-            onClick={() => {
-              if (effectiveConnectMode) {
-                setConnectMode(false);
-                setConnectSourceKey(null);
-              } else {
-                setConnectMode(true);
-                setConnectSourceKey(null);
-              }
-            }}
+            variant={list ? "secondary" : "ghost"}
+            aria-pressed={list}
+            onClick={() => setList(!list)}
           >
-            {effectiveConnectMode ? gt`Cancel connect` : gt`Connect`}
+            {list ? <NetworkIcon /> : <ListIcon />}
+            {list ? gt`Session graph` : gt`List`}
           </Button>
-        )}
+          {canConnect && (
+            <Button
+              size="sm"
+              variant={effectiveConnectMode ? "default" : "ghost"}
+              aria-pressed={effectiveConnectMode}
+              onClick={() => {
+                if (effectiveConnectMode) {
+                  setConnectMode(false);
+                  setConnectSourceKey(null);
+                } else {
+                  setConnectMode(true);
+                  setConnectSourceKey(null);
+                }
+              }}
+            >
+              {effectiveConnectMode ? <XIcon /> : <Link2Icon />}
+              {effectiveConnectMode ? gt`Cancel connect` : gt`Connect`}
+            </Button>
+          )}
+        </div>
         {effectiveConnectMode && (
-          <span role="status" className="px-2 text-xs text-primary">
+          <span role="status" className="px-2 text-xs font-medium text-primary">
             {activeConnectSource
               ? gt`Select target session in the same project`
               : gt`Select source session`}
@@ -402,46 +676,66 @@ export function GraphCanvas({
         {!list && (
           <>
             <span className="sr-only">{gt`Move threads with Shift and the arrow keys.`}</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={gt`Zoom out`}
-              disabled={zoom <= 40}
-              onClick={() => setZoom(zoom - 20)}
+            <div aria-hidden="true" className="hidden h-4 w-px bg-border sm:block" />
+            <div className="flex items-center gap-0.5" role="group" aria-label={gt`Zoom controls`}>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={gt`Zoom out`}
+                disabled={zoom <= 40}
+                onClick={() => setZoom(zoom - 20)}
+              >
+                <MinusIcon />
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={gt`Reset zoom`}
+                onClick={() => setZoom(100)}
+              >
+                <span className="tabular-nums">{zoom}%</span>
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={gt`Zoom in`}
+                disabled={zoom >= 180}
+                onClick={() => setZoom(zoom + 20)}
+              >
+                <PlusIcon />
+              </Button>
+            </div>
+            <div aria-hidden="true" className="hidden h-4 w-px bg-border sm:block" />
+            <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!previous}
+                onClick={() => {
+                  if (previous) updateLayout(previous);
+                  setPrevious(null);
+                }}
+              >
+                <Undo2Icon />
+                {gt`Undo`}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!layout.size}
+                onClick={() => {
+                  setPrevious(layout);
+                  updateLayout(new Map());
+                }}
+              >
+                <RotateCcwIcon />
+                {gt`Reset layout`}
+              </Button>
+            </div>
+            <div
+              className="ms-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
+              aria-label={gt`Connection legend`}
             >
-              −
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setZoom(100)}>
-              <span className="tabular-nums">{zoom}%</span>
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={gt`Zoom in`}
-              disabled={zoom >= 180}
-              onClick={() => setZoom(zoom + 20)}
-            >
-              +
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!previous}
-              onClick={() => {
-                if (previous) updateLayout(previous);
-                setPrevious(null);
-              }}
-            >{gt`Undo`}</Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!layout.size}
-              onClick={() => {
-                setPrevious(layout);
-                updateLayout(new Map());
-              }}
-            >{gt`Reset layout`}</Button>
-            <div className="ms-auto flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
               <span className="flex items-center gap-1.5">
                 <svg aria-hidden="true" width={20} height={8}>
                   <path d="M0 4 H18" fill="none" stroke="currentColor" strokeWidth={1.5} />
@@ -484,11 +778,18 @@ export function GraphCanvas({
                 </svg>
                 {gt`Agent handoff`}
               </span>
+              <span className="flex items-center gap-1.5 text-warning">
+                <svg aria-hidden="true" width={20} height={8}>
+                  <path d="M0 4 H18" fill="none" stroke="currentColor" strokeWidth={1.75} />
+                </svg>
+                {gt`Agent message`}
+              </span>
             </div>
           </>
         )}
       </div>
       <div
+        ref={scrollContainerRef}
         className={`min-h-0 flex-1 overflow-auto overscroll-contain ${list ? "bg-muted/20" : panning ? "bg-background cursor-grabbing" : "bg-background cursor-grab"}`}
         style={list ? undefined : whiteboardCanvasStyle(zoom)}
         onPointerDown={(event) => {
@@ -542,45 +843,73 @@ export function GraphCanvas({
                   />
                 );
               })}
-              {transfers.map((edge) => {
-                const a = points.get(edge.from);
-                const b = points.get(edge.to);
-                if (!a || !b) return null;
+              {transferWires.map(({ edge, geometry }) => {
                 const visual = originVisual(edge.origin);
-                const reverse = transfers.some(
-                  (other) => other.from === edge.to && other.to === edge.from,
-                );
-                const reverseShift = reverse ? (edge.from < edge.to ? -8 : 8) : 0;
-                const shift = visual.offset + reverseShift;
-                const extraRight = reverse ? (edge.from < edge.to ? 0 : 8) : 0;
-                const { d } = computeEdgeGeometry(a, b, shift, extraRight);
                 return (
-                  <path
+                  <g
                     key={JSON.stringify([edge.origin, edge.from, edge.to])}
                     className={visual.colorClass}
-                    strokeDasharray={visual.dashArray}
-                    d={d}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={1.75}
-                  />
+                  >
+                    <path
+                      strokeDasharray={visual.dashArray}
+                      d={geometry.path}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={1.85}
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d={geometry.arrowPath}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={1.85}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </g>
                 );
               })}
+              {wirePreview &&
+                (() => {
+                  const targetPoint = wirePreview.targetKey
+                    ? points.get(wirePreview.targetKey)
+                    : undefined;
+                  const snappedEnd = targetPoint
+                    ? wirePreview.port === "output"
+                      ? nodeInputPort(targetPoint)
+                      : nodeOutputPort(targetPoint)
+                    : wirePreview.cursor;
+                  const preview =
+                    wirePreview.port === "output"
+                      ? computePreviewWire(wirePreview.anchor, snappedEnd)
+                      : computePreviewWire(snappedEnd, wirePreview.anchor);
+                  return (
+                    <g className="text-primary">
+                      <path
+                        d={preview.path}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeDasharray={wirePreview.targetKey ? undefined : "6 4"}
+                        strokeWidth={2.25}
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d={preview.arrowPath}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={2.25}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <circle cx={snappedEnd.x} cy={snappedEnd.y} r={4} fill="currentColor" />
+                    </g>
+                  );
+                })()}
             </svg>
           )}
           {!list &&
-            transfers.map((edge) => {
-              const a = points.get(edge.from);
-              const b = points.get(edge.to);
-              if (!a || !b) return null;
+            transferWires.map(({ edge, geometry, isBidirectional }) => {
               const visual = originVisual(edge.origin);
-              const reverse = transfers.some(
-                (other) => other.from === edge.to && other.to === edge.from,
-              );
-              const reverseShift = reverse ? (edge.from < edge.to ? -8 : 8) : 0;
-              const shift = visual.offset + reverseShift;
-              const extraRight = reverse ? (edge.from < edge.to ? 0 : 8) : 0;
-              const { labelX, labelY } = computeEdgeGeometry(a, b, shift, extraRight);
               const fromTitle = nodeByKey.get(edge.from)?.thread.title ?? edge.from;
               const toTitle = nodeByKey.get(edge.to)?.thread.title ?? edge.to;
               const originLabel = originLabels[edge.origin];
@@ -591,11 +920,11 @@ export function GraphCanvas({
                       <button
                         type="button"
                         aria-label={`${originLabel}: ${fromTitle} → ${toTitle}`}
-                        className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full border px-1.5 py-0.5 text-3xs leading-none font-medium tabular-nums shadow-xs transition-colors ${visual.badgeClass}`}
-                        style={{ left: labelX, top: labelY }}
+                        className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full border px-1.5 py-0.5 text-3xs leading-none font-medium tabular-nums shadow-xs transition-colors ${visual.badgeClass}`}
+                        style={{ left: geometry.labelX, top: geometry.labelY }}
                         onClick={() => onSelectEdge(edge)}
                       >
-                        {edge.count}
+                        {isBidirectional ? `⇄ ${edge.count}` : edge.count}
                       </button>
                     }
                   />
@@ -622,10 +951,24 @@ export function GraphCanvas({
                     ? "bg-destructive"
                     : "bg-muted-foreground/50";
             const isConnectDisabled =
-              effectiveConnectMode &&
-              activeConnectSource !== undefined &&
-              activeConnectSource.key !== node.key &&
-              activeConnectSource.projectKey !== node.projectKey;
+              (effectiveConnectMode &&
+                activeConnectSource !== undefined &&
+                activeConnectSource.key !== node.key &&
+                activeConnectSource.projectKey !== node.projectKey) ||
+              (wirePreview !== null &&
+                wirePreview.sourceKey !== node.key &&
+                wirePreview.sourceProjectKey !== node.projectKey);
+            const isWireSource =
+              wirePreview && wirePreview.sourceKey === node.key ? wirePreview.port : null;
+            const isWireTarget = wirePreview?.targetKey === node.key;
+            const wireEligiblePort =
+              wirePreview &&
+              wirePreview.sourceKey !== node.key &&
+              wirePreview.sourceProjectKey === node.projectKey
+                ? wirePreview.port === "output"
+                  ? "input"
+                  : "output"
+                : null;
 
             return (
               <GraphNodeCard
@@ -637,11 +980,19 @@ export function GraphCanvas({
                 isConnectSource={effectiveConnectMode && activeConnectSource?.key === node.key}
                 isConnectDisabled={isConnectDisabled}
                 isDropTarget={dropTargetKey === node.key}
+                isWireSource={isWireSource}
+                isWireTarget={isWireTarget}
+                wireEligiblePort={wireEligiblePort}
                 canConnect={canConnect}
                 statusLabel={labels[status]}
                 statusDotClass={statusDotClass}
                 connectionSummary={connectionSummaries.get(node.key)}
                 onDropSidebarThread={handleSidebarDrop}
+                onPortPointerDown={(port, event) => startPortWireDrag(node, point, port, event)}
+                onPortPointerMove={(event) => movePortWireDrag(event)}
+                onPortPointerUp={() => finishPortWireDrag()}
+                onPortLostPointerCapture={() => finishPortWireDrag()}
+                onPortKeyDown={(port, event) => handlePortKeyDown(node, port, event)}
                 onKeyDown={(event) => {
                   if (list || !point || !event.shiftKey || !event.key.startsWith("Arrow")) return;
                   event.preventDefault();
