@@ -167,9 +167,9 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as ProcessRunner from "./processRunner.ts";
-import * as WorkshopTransfers from "./WorkshopTransfers.ts";
 import * as WorkshopAgentsService from "./workshop/WorkshopAgentsService.ts";
 import * as WorkshopFactoryService from "./workshop/WorkshopFactoryService.ts";
+import * as WorkshopSessionGraph from "./workshop/WorkshopSessionGraph.ts";
 import { isWorkshopHostAuthorized } from "./workshop/workshopAuth.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2128,7 +2128,7 @@ export const layerWsRpc = (
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workshopAgents = yield* WorkshopAgentsService.WorkshopAgentsService;
       const workshopFactory = yield* WorkshopFactoryService.WorkshopFactoryService;
-      const workshopTransfer = yield* WorkshopTransfers.make;
+      const workshopSessionGraph = yield* WorkshopSessionGraph.WorkshopSessionGraph;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -3242,8 +3242,8 @@ export const layerWsRpc = (
             ? workshopAgents.handle(input)
             : Effect.fail(new WorkshopAgentsError({ reason: "denied" })),
         [WS_METHODS.workshopTransfer]: (input) =>
-          WorkshopTransfers.authorized(currentSession.subject)
-            ? workshopTransfer(input)
+          isWorkshopHostAuthorized(currentSession.subject)
+            ? workshopSessionGraph.handle(input)
             : Effect.fail(new WorkshopError({ reason: "denied" })),
         [WS_METHODS.workshopFactory]: (input) =>
           isWorkshopHostAuthorized(currentSession.subject)
@@ -5029,6 +5029,7 @@ export const layer = Layer.unwrap(
       NpmRelease.layer,
       WorkshopAgentsService.layer,
       WorkshopFactoryService.layer.pipe(Layer.provide(WorkshopAgentsService.layer)),
+      WorkshopSessionGraph.layer,
     ),
   ),
 );

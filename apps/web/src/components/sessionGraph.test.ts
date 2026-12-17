@@ -52,7 +52,7 @@ describe("summarizeNodeConnections", () => {
       {
         from: "a",
         to: "b",
-        origin: "transfer",
+        origin: "factory_collab",
         count: 2,
         latestAt: "2026-12-17T01:00:00Z",
         latestSummary: "Auth design",
@@ -179,7 +179,7 @@ describe("n8n-style wire geometry and port targeting", () => {
       {
         from: "a",
         to: "b",
-        origin: "transfer",
+        origin: "factory_collab",
         count: 1,
         latestAt: "2026-12-17T01:00:00Z",
         latestSummary: "Forward",

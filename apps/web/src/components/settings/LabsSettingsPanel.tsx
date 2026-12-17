@@ -322,7 +322,7 @@ function WorkshopRow() {
           <SettingsRow
             title={gt`Session graph`}
             devicePreference
-            description={gt`Explore threads across projects from the command palette.`}
+            description={gt`View an auto-wired live map of Factory and everyday coding sessions across projects.`}
             control={
               <Switch
                 checked={settings.sessionGraphEnabled}
@@ -330,24 +330,7 @@ function WorkshopRow() {
                 aria-label={gt`Session graph`}
               />
             }
-          >
-            {settings.sessionGraphEnabled && (
-              <SettingsRow
-                title={gt`Context inbox`}
-                devicePreference
-                description={gt`Review context transfers in the session graph on this host.`}
-                control={
-                  <Switch
-                    checked={settings.workshopInboxEnabled}
-                    onCheckedChange={(workshopInboxEnabled) =>
-                      updateSettings({ workshopInboxEnabled })
-                    }
-                    aria-label={gt`Context inbox`}
-                  />
-                }
-              />
-            )}
-          </SettingsRow>
+          />
           <SettingsRow
             title={gt`Software factory`}
             devicePreference

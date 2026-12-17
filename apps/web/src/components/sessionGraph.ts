@@ -1,13 +1,14 @@
-import type { WorkshopGraphLinkOrigin } from "@t3tools/contracts";
+import type { WorkshopSessionGraphLinkOrigin } from "@t3tools/contracts";
 import type { ThreadShell } from "../types";
 
 export const GRAPH_NODE_WIDTH = 224;
 export const GRAPH_NODE_HEIGHT = 96;
 
 export interface GraphTransferEdge {
+  readonly linkId?: string | null;
   readonly from: string;
   readonly to: string;
-  readonly origin: WorkshopGraphLinkOrigin;
+  readonly origin: WorkshopSessionGraphLinkOrigin;
   readonly count: number;
   readonly latestAt: string;
   readonly latestSummary: string | null;

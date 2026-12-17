@@ -1,5 +1,8 @@
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-import type { WorkshopGraphLinkOrigin } from "@t3tools/contracts";
+import type {
+  WorkshopSessionGraphAgentBadge,
+  WorkshopSessionGraphLinkOrigin,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   InfoIcon,
@@ -34,7 +37,12 @@ import {
 } from "./sessionGraph";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
-import { formatContextPreview } from "./workshopInboxFormat";
+
+function trimEdgeSummary(text: string, maxLength = 140): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxLength) return normalized;
+  return `${normalized.slice(0, maxLength - 1).trimEnd()}…`;
+}
 
 function layoutStorageKey(scope: string) {
   return `c3code:session-graph-layout:${scope}`;
@@ -82,7 +90,14 @@ function persistLayout(scope: string, layout: Map<string, { x: number; y: number
   }
 }
 
-function originVisual(origin: WorkshopGraphLinkOrigin) {
+function originVisual(origin: WorkshopSessionGraphLinkOrigin) {
+  if (origin === "factory_spawn" || origin === "factory_collab") {
+    return {
+      colorClass: "text-primary",
+      badgeClass: "border-primary/50 bg-background text-primary hover:bg-primary/10",
+      dashArray: origin === "factory_spawn" ? undefined : "6 3",
+    };
+  }
   if (origin === "dropped") {
     return {
       colorClass: "text-success",
@@ -105,9 +120,9 @@ function originVisual(origin: WorkshopGraphLinkOrigin) {
     };
   }
   return {
-    colorClass: "text-primary",
-    badgeClass: "border-primary/50 bg-background text-primary hover:bg-primary/10",
-    dashArray: "6 3",
+    colorClass: "text-muted-foreground",
+    badgeClass: "border-border bg-background text-foreground hover:bg-accent/50",
+    dashArray: "4 3",
   };
 }
 
@@ -132,6 +147,7 @@ function GraphNodeCard({
   canConnect,
   statusLabel,
   statusDotClass,
+  agentBadge,
   connectionSummary,
   onDropSidebarThread,
   onPortPointerDown,
@@ -159,6 +175,7 @@ function GraphNodeCard({
   canConnect: boolean;
   statusLabel: string;
   statusDotClass: string;
+  agentBadge: WorkshopSessionGraphAgentBadge | undefined;
   connectionSummary: NodeConnectionSummary | undefined;
   onDropSidebarThread: (sourceKey: string, targetKey: string) => void;
   onPortPointerDown: (
@@ -215,7 +232,14 @@ function GraphNodeCard({
       onLostPointerCapture={onLostPointerCapture}
       onClick={onClick}
     >
-      <span className="w-full truncate text-xs text-muted-foreground">{node.project}</span>
+      <span className="flex w-full items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate">{node.project}</span>
+        {agentBadge && (
+          <span className="shrink-0 truncate rounded bg-primary/10 px-1 py-0.5 text-2xs font-medium text-primary">
+            {agentBadge.agentName}
+          </span>
+        )}
+      </span>
       <span
         className={
           list ? "w-full text-sm font-medium break-words" : "w-full truncate text-sm font-medium"
@@ -366,6 +390,7 @@ export function GraphCanvas({
   layoutScope,
   nodes,
   transfers,
+  agentBadges,
   selected,
   canConnect,
   onSelect,
@@ -375,6 +400,7 @@ export function GraphCanvas({
   layoutScope: string;
   nodes: ReturnType<typeof graphNodes>;
   transfers: readonly GraphTransferEdge[];
+  agentBadges?: ReadonlyMap<string, WorkshopSessionGraphAgentBadge>;
   selected: string | null;
   canConnect: boolean;
   onSelect: (key: string) => void;
@@ -449,8 +475,10 @@ export function GraphCanvas({
     limited: gt`Usage limit`,
     ready: gt`Ready`,
   };
-  const originLabels: Record<WorkshopGraphLinkOrigin, string> = {
-    transfer: gt`Context transfer`,
+  const originLabels: Record<WorkshopSessionGraphLinkOrigin, string> = {
+    factory_spawn: gt`Factory spawn`,
+    factory_collab: gt`Factory collaboration`,
+    manual_link: gt`Linked session`,
     dropped: gt`Dropped context`,
     handoff: gt`Agent handoff`,
     agent_message: gt`Agent message`,
@@ -901,7 +929,7 @@ export function GraphCanvas({
                 const toTitle = nodeByKey.get(edge.to)?.thread.title ?? edge.to;
                 const originLabel = originLabels[edge.origin];
                 const cleanSummary = edge.latestSummary
-                  ? formatContextPreview(edge.latestSummary, 140)
+                  ? trimEdgeSummary(edge.latestSummary, 140)
                   : null;
                 const dimmed = selected !== null && edge.from !== selected && edge.to !== selected;
                 return (
@@ -985,6 +1013,7 @@ export function GraphCanvas({
                   canConnect={canConnect}
                   statusLabel={labels[status]}
                   statusDotClass={statusDotClass}
+                  agentBadge={agentBadges?.get(node.key)}
                   connectionSummary={connectionSummaries.get(node.key)}
                   onDropSidebarThread={handleSidebarDrop}
                   onPortPointerDown={(port, event) => startPortWireDrag(node, point, port, event)}
@@ -1083,7 +1112,7 @@ export function GraphCanvas({
                   strokeWidth={1.5}
                 />
               </svg>
-              {gt`Context transfer`}
+              {gt`Factory link`}
             </span>
             <span className="flex items-center gap-1.5 text-success">
               <svg aria-hidden="true" width={20} height={8}>

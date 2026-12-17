@@ -480,8 +480,8 @@ import {
   WorkshopFactoryV2Error,
   WorkshopFactoryV2Request,
   WorkshopFactoryV2Result,
-  WorkshopRequest,
-  WorkshopResult,
+  WorkshopSessionGraphRequest,
+  WorkshopSessionGraphResult,
 } from "./workshop.ts";
 import {
   ScheduledTaskDeleteInput,
@@ -2574,8 +2574,8 @@ const WsWorkshopAgentsRpc = Rpc.make(WS_METHODS.workshopAgents, {
 });
 
 const WsWorkshopTransferRpc = Rpc.make(WS_METHODS.workshopTransfer, {
-  payload: WorkshopRequest,
-  success: WorkshopResult,
+  payload: WorkshopSessionGraphRequest,
+  success: WorkshopSessionGraphResult,
   error: Schema.Union([WorkshopError, EnvironmentAuthorizationError]),
 });
 
