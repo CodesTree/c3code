@@ -2,7 +2,13 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId, WorkshopPendingReview } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ChevronLeftIcon, ChevronRightIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { WorkshopGlobalKnowledge } from "./WorkshopGlobalKnowledge";
@@ -19,6 +25,7 @@ import { GraphCanvas } from "./GraphCanvas";
 import {
   graphKey,
   graphNodes,
+  summarizeNodeConnections,
   whiteboardCanvasStyle,
   type GraphTransferEdge,
 } from "./sessionGraph";
@@ -143,12 +150,17 @@ export default function SessionGraphPage() {
       active = false;
     };
   }, [overviewKey]);
+  const activeLinks = overview?.key === overviewKey ? overview.links : [];
+  const connectionSummaries = summarizeNodeConnections(activeLinks);
   const reviews = (overview?.key === overviewKey ? overview.pending : []).flatMap(
     ({ environmentId, item }) => {
       const source = sources.get(graphKey(environmentId, item.source));
       return source && source.node.thread.projectId === item.projectId ? [{ ...source, item }] : [];
     },
   );
+  const activePendingCount = active
+    ? reviews.filter((entry) => entry.node.key === active.key).length
+    : 0;
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <WorkspacePageHeader electron={isElectron} className="border-b">
@@ -156,6 +168,12 @@ export default function SessionGraphPage() {
         <h1 className="text-sm font-medium">{gt`Session graph`}</h1>
         <span className="text-xs tabular-nums text-muted-foreground">
           {nodes.length === 1 ? gt`1 session` : gt`${nodes.length} sessions`}
+          {activeLinks.length > 0 && (
+            <>
+              {" · "}
+              {activeLinks.length === 1 ? gt`1 connection` : gt`${activeLinks.length} connections`}
+            </>
+          )}
         </span>
       </WorkspacePageHeader>
       <div className="flex min-h-0 flex-1">
@@ -295,7 +313,7 @@ export default function SessionGraphPage() {
             <GraphCanvas
               key={scope || "@all"}
               layoutScope={scope || "@all"}
-              transfers={overview?.key === overviewKey ? overview.links : []}
+              transfers={activeLinks}
               nodes={visible}
               selected={selected}
               canConnect={inbox}
@@ -346,7 +364,7 @@ export default function SessionGraphPage() {
         </div>
         {active && ref && (
           <section className="flex min-w-0 flex-1 flex-col border-l">
-            <div className="flex items-center gap-2 border-b p-2">
+            <div className="flex items-center gap-2 border-b px-3 py-2">
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -355,7 +373,10 @@ export default function SessionGraphPage() {
               >
                 <XIcon />
               </Button>
-              <span className="flex-1 truncate text-sm font-medium">{active.thread.title}</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium leading-tight">{active.thread.title}</p>
+                <p className="truncate text-2xs text-muted-foreground">{active.project}</p>
+              </div>
               <Button
                 variant="outline"
                 size="sm"
@@ -365,7 +386,10 @@ export default function SessionGraphPage() {
                     params: buildThreadRouteParams(ref),
                   })
                 }
-              >{gt`Open thread`}</Button>
+              >
+                {gt`Open thread`}
+                <ArrowUpRightIcon />
+              </Button>
             </div>
             {inbox && (
               <WorkshopInbox
@@ -375,35 +399,14 @@ export default function SessionGraphPage() {
                 review={selection?.review}
                 connectTarget={selection?.connect}
                 focusPeer={selection?.focusPeer}
+                connectionSummary={connectionSummaries.get(active.key)}
+                pendingReviewCount={activePendingCount}
                 onSelectThread={(threadId) => {
                   const targetEntry = sources.get(graphKey(active.thread.environmentId, threadId));
                   if (!targetEntry) return;
                   setQuery("");
                   setPage(Math.floor(targetEntry.index / pageSize));
                   setSelection({ key: targetEntry.node.key });
-                }}
-                onConnectPair={(sourceThreadId, targetThreadId) => {
-                  const sourceEntry = sources.get(
-                    graphKey(active.thread.environmentId, sourceThreadId),
-                  );
-                  const targetEntry = sources.get(
-                    graphKey(active.thread.environmentId, targetThreadId),
-                  );
-                  if (
-                    !sourceEntry ||
-                    !targetEntry ||
-                    sourceEntry.node.projectKey !== targetEntry.node.projectKey
-                  ) {
-                    return;
-                  }
-                  const nextNonce = intentNonce + 1;
-                  setIntentNonce(nextNonce);
-                  setQuery("");
-                  setPage(Math.floor(sourceEntry.index / pageSize));
-                  setSelection({
-                    key: sourceEntry.node.key,
-                    connect: { targetId: targetEntry.node.thread.id, nonce: nextNonce },
-                  });
                 }}
                 onRecords={() => setRevision((value) => value + 1)}
               />

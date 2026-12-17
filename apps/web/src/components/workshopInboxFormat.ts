@@ -32,6 +32,64 @@ function compactText(text: string, maxLength: number): string {
   return `${normalized.slice(0, maxLength - 1).trimEnd()}…`;
 }
 
+export function formatContextPreview(text: string, maxLength = 200): string {
+  const cleaned = text
+    .replace(/```[a-zA-Z0-9_-]*\s*/g, " ")
+    .replace(/```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/(^|\s)#{1,6}\s+/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/^\s*\|?[\s:-]+\|[\s|:-]*$/gm, " ")
+    .replace(/\s*\|\s*/g, " · ")
+    .replace(/^\s*[-*+]\s+/gm, "• ")
+    .replace(/(\s*·\s*){2,}/g, " · ")
+    .replace(/^·\s*|\s*·$/g, "");
+  return compactText(cleaned, maxLength);
+}
+
+export function formatCompactTimestamp(iso: string, now = new Date()): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) {
+    return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  }
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export function formatParsedPayloadForCopy(parsed: ParsedWorkshopPayload): string {
+  if (parsed.kind === "note" || parsed.kind === "raw") {
+    return parsed.text;
+  }
+  if (parsed.kind === "handoff") {
+    return parsed.fields.map((field) => `${field.key.toUpperCase()}:\n${field.value}`).join("\n\n");
+  }
+  if (parsed.kind === "messages") {
+    return parsed.messages.map((message) => `[${message.role}] ${message.text}`).join("\n\n");
+  }
+  return parsed.artifacts
+    .map((artifact) =>
+      [
+        `[${artifact.type}] ${artifact.title}${artifact.exitCode !== null ? ` (exit ${artifact.exitCode})` : ""}`,
+        artifact.snippet,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    )
+    .join("\n\n");
+}
+
 export function buildDefaultTransferReason(input: {
   readonly sourceTitle: string;
   readonly mode: WorkshopSummary["kind"];

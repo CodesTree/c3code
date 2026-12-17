@@ -2,6 +2,7 @@ import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-st
 import type { WorkshopGraphLinkOrigin } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
+  InfoIcon,
   Link2Icon,
   ListIcon,
   MinusIcon,
@@ -33,6 +34,7 @@ import {
 } from "./sessionGraph";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { formatContextPreview } from "./workshopInboxFormat";
 
 function layoutStorageKey(scope: string) {
   return `c3code:session-graph-layout:${scope}`;
@@ -227,32 +229,55 @@ function GraphNodeCard({
           {isWireTarget ? gt`Release to connect` : isDropTarget ? gt`Drop to connect` : statusLabel}
         </span>
         {(heldCount > 0 || sharedCount > 0) && !isDropTarget && !isWireTarget && (
-          <span className="ms-auto flex shrink-0 items-center gap-1 text-2xs tabular-nums">
-            {bidirectionalCount > 0 && (
-              <span
-                className="rounded bg-info/15 px-1 py-0.5 text-info"
-                aria-label={gt`Bidirectional session connection`}
-              >
-                ⇄
-              </span>
-            )}
-            {heldCount > 0 && (
-              <span
-                className="rounded bg-primary/10 px-1 py-0.5 text-primary"
-                aria-label={gt`Context held from other sessions`}
-              >
-                ↓{heldCount}
-              </span>
-            )}
-            {sharedCount > 0 && (
-              <span
-                className="rounded bg-muted px-1 py-0.5 text-muted-foreground"
-                aria-label={gt`Context shared with other sessions`}
-              >
-                ↑{sharedCount}
-              </span>
-            )}
-          </span>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span className="ms-auto flex shrink-0 items-center gap-1 text-2xs tabular-nums">
+                  {bidirectionalCount > 0 && (
+                    <span
+                      className="rounded bg-info/15 px-1 py-0.5 text-info"
+                      aria-label={gt`Bidirectional session connection`}
+                    >
+                      ⇄
+                    </span>
+                  )}
+                  {heldCount > 0 && (
+                    <span
+                      className="rounded bg-primary/10 px-1 py-0.5 text-primary"
+                      aria-label={gt`Context held from other sessions`}
+                    >
+                      ↓{heldCount}
+                    </span>
+                  )}
+                  {sharedCount > 0 && (
+                    <span
+                      className="rounded bg-muted px-1 py-0.5 text-muted-foreground"
+                      aria-label={gt`Context shared with other sessions`}
+                    >
+                      ↑{sharedCount}
+                    </span>
+                  )}
+                </span>
+              }
+            />
+            <TooltipPopup side="top">
+              {[
+                heldCount > 0
+                  ? heldCount === 1
+                    ? gt`1 context item received`
+                    : gt`${heldCount} context items received`
+                  : null,
+                sharedCount > 0
+                  ? sharedCount === 1
+                    ? gt`1 context item shared`
+                    : gt`${sharedCount} context items shared`
+                  : null,
+                bidirectionalCount > 0 ? gt`Bidirectional connection` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </TooltipPopup>
+          </Tooltip>
         )}
       </span>
     </button>
@@ -365,6 +390,7 @@ export function GraphCanvas({
   const [connectMode, setConnectMode] = useState(false);
   const [connectSourceKey, setConnectSourceKey] = useState<string | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+  const [showLegend, setShowLegend] = useState(false);
   const [wirePreview, setWirePreview] = useState<{
     readonly sourceKey: string;
     readonly sourceProjectKey: string;
@@ -732,334 +758,373 @@ export function GraphCanvas({
                 {gt`Reset layout`}
               </Button>
             </div>
-            <div
-              className="ms-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
-              aria-label={gt`Connection legend`}
-            >
-              <span className="flex items-center gap-1.5">
-                <svg aria-hidden="true" width={20} height={8}>
-                  <path d="M0 4 H18" fill="none" stroke="currentColor" strokeWidth={1.5} />
-                </svg>
-                {gt`Lineage`}
-              </span>
-              <span className="flex items-center gap-1.5 text-primary">
-                <svg aria-hidden="true" width={20} height={8}>
-                  <path
-                    d="M0 4 H18"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeDasharray="5 3"
-                    strokeWidth={1.5}
-                  />
-                </svg>
-                {gt`Context transfer`}
-              </span>
-              <span className="flex items-center gap-1.5 text-success">
-                <svg aria-hidden="true" width={20} height={8}>
-                  <path
-                    d="M0 4 H18"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeDasharray="2 3"
-                    strokeWidth={1.5}
-                  />
-                </svg>
-                {gt`Dropped context`}
-              </span>
-              <span className="flex items-center gap-1.5 text-info">
-                <svg aria-hidden="true" width={20} height={8}>
-                  <path
-                    d="M0 4 H18"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeDasharray="8 3 2 3"
-                    strokeWidth={1.5}
-                  />
-                </svg>
-                {gt`Agent handoff`}
-              </span>
-              <span className="flex items-center gap-1.5 text-warning">
-                <svg aria-hidden="true" width={20} height={8}>
-                  <path d="M0 4 H18" fill="none" stroke="currentColor" strokeWidth={1.75} />
-                </svg>
-                {gt`Agent message`}
-              </span>
+            <div className="ms-auto flex items-center">
+              <Button
+                size="sm"
+                variant={showLegend ? "secondary" : "ghost"}
+                aria-pressed={showLegend}
+                onClick={() => setShowLegend((prev) => !prev)}
+              >
+                <InfoIcon />
+                {gt`Legend`}
+              </Button>
             </div>
           </>
         )}
       </div>
-      <div
-        ref={scrollContainerRef}
-        className={`min-h-0 flex-1 overflow-auto overscroll-contain ${list ? "bg-muted/20" : panning ? "bg-background cursor-grabbing" : "bg-background cursor-grab"}`}
-        style={list ? undefined : whiteboardCanvasStyle(zoom)}
-        onPointerDown={(event) => {
-          if (
-            list ||
-            event.button !== 0 ||
-            event.pointerType === "touch" ||
-            (event.target instanceof Element && event.target.closest("button"))
-          )
-            return;
-          const area = event.currentTarget;
-          pan.current = { x: area.scrollLeft + event.clientX, y: area.scrollTop + event.clientY };
-          setPanning(true);
-          area.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={(event) => {
-          if (!pan.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-          event.currentTarget.scrollTo(
-            pan.current.x - event.clientX,
-            pan.current.y - event.clientY,
-          );
-        }}
-        onLostPointerCapture={() => {
-          pan.current = null;
-          setPanning(false);
-        }}
-      >
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <div
-          className={list ? "flex flex-col gap-1 p-2" : "relative"}
-          style={list ? undefined : { width, height, zoom: zoom / 100 }}
+          ref={scrollContainerRef}
+          className={`min-h-0 flex-1 overflow-auto overscroll-contain ${list ? "bg-muted/20" : panning ? "bg-background cursor-grabbing" : "bg-background cursor-grab"}`}
+          style={list ? undefined : whiteboardCanvasStyle(zoom)}
+          onPointerDown={(event) => {
+            if (
+              list ||
+              event.button !== 0 ||
+              event.pointerType === "touch" ||
+              (event.target instanceof Element && event.target.closest("button"))
+            )
+              return;
+            const area = event.currentTarget;
+            pan.current = { x: area.scrollLeft + event.clientX, y: area.scrollTop + event.clientY };
+            setPanning(true);
+            area.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            if (!pan.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+            event.currentTarget.scrollTo(
+              pan.current.x - event.clientX,
+              pan.current.y - event.clientY,
+            );
+          }}
+          onLostPointerCapture={() => {
+            pan.current = null;
+            setPanning(false);
+          }}
         >
-          {!list && (
-            <svg
-              aria-hidden="true"
-              width={width}
-              height={height}
-              className="pointer-events-none absolute text-muted-foreground"
-            >
-              {lineageEdges.map(({ from, to }) => {
-                const a = points.get(from);
-                const b = points.get(to);
-                if (!a || !b) return null;
-                const { d } = computeEdgeGeometry(a, b, 0, 0);
-                return (
-                  <path
-                    key={JSON.stringify(["lineage", from, to])}
-                    d={d}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={1.5}
-                  />
-                );
-              })}
-              {transferWires.map(({ edge, geometry }) => {
-                const visual = originVisual(edge.origin);
-                return (
-                  <g
-                    key={JSON.stringify([edge.origin, edge.from, edge.to])}
-                    className={visual.colorClass}
-                  >
-                    <path
-                      strokeDasharray={visual.dashArray}
-                      d={geometry.path}
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth={1.85}
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d={geometry.arrowPath}
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth={1.85}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </g>
-                );
-              })}
-              {wirePreview &&
-                (() => {
-                  const targetPoint = wirePreview.targetKey
-                    ? points.get(wirePreview.targetKey)
-                    : undefined;
-                  const snappedEnd = targetPoint
-                    ? wirePreview.port === "output"
-                      ? nodeInputPort(targetPoint)
-                      : nodeOutputPort(targetPoint)
-                    : wirePreview.cursor;
-                  const preview =
-                    wirePreview.port === "output"
-                      ? computePreviewWire(wirePreview.anchor, snappedEnd)
-                      : computePreviewWire(snappedEnd, wirePreview.anchor);
+          <div
+            className={list ? "flex flex-col gap-1 p-2" : "relative"}
+            style={list ? undefined : { width, height, zoom: zoom / 100 }}
+          >
+            {!list && (
+              <svg
+                aria-hidden="true"
+                width={width}
+                height={height}
+                className="pointer-events-none absolute text-muted-foreground"
+              >
+                {lineageEdges.map(({ from, to }) => {
+                  const a = points.get(from);
+                  const b = points.get(to);
+                  if (!a || !b) return null;
+                  const { d } = computeEdgeGeometry(a, b, 0, 0);
                   return (
-                    <g className="text-primary">
+                    <path
+                      key={JSON.stringify(["lineage", from, to])}
+                      d={d}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={1.5}
+                    />
+                  );
+                })}
+                {transferWires.map(({ edge, geometry }) => {
+                  const visual = originVisual(edge.origin);
+                  const dimmed =
+                    selected !== null && edge.from !== selected && edge.to !== selected;
+                  return (
+                    <g
+                      key={JSON.stringify([edge.origin, edge.from, edge.to])}
+                      className={`${visual.colorClass} transition-opacity ${dimmed ? "opacity-35" : "opacity-100"}`}
+                    >
                       <path
-                        d={preview.path}
+                        strokeDasharray={visual.dashArray}
+                        d={geometry.path}
                         fill="none"
                         stroke="currentColor"
-                        strokeDasharray={wirePreview.targetKey ? undefined : "6 4"}
-                        strokeWidth={2.25}
+                        strokeWidth={1.85}
                         strokeLinecap="round"
                       />
                       <path
-                        d={preview.arrowPath}
+                        d={geometry.arrowPath}
                         fill="none"
                         stroke="currentColor"
-                        strokeWidth={2.25}
+                        strokeWidth={1.85}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
-                      <circle cx={snappedEnd.x} cy={snappedEnd.y} r={4} fill="currentColor" />
                     </g>
                   );
-                })()}
-            </svg>
-          )}
-          {!list &&
-            transferWires.map(({ edge, geometry, isBidirectional }) => {
-              const visual = originVisual(edge.origin);
-              const fromTitle = nodeByKey.get(edge.from)?.thread.title ?? edge.from;
-              const toTitle = nodeByKey.get(edge.to)?.thread.title ?? edge.to;
-              const originLabel = originLabels[edge.origin];
+                })}
+                {wirePreview &&
+                  (() => {
+                    const targetPoint = wirePreview.targetKey
+                      ? points.get(wirePreview.targetKey)
+                      : undefined;
+                    const snappedEnd = targetPoint
+                      ? wirePreview.port === "output"
+                        ? nodeInputPort(targetPoint)
+                        : nodeOutputPort(targetPoint)
+                      : wirePreview.cursor;
+                    const preview =
+                      wirePreview.port === "output"
+                        ? computePreviewWire(wirePreview.anchor, snappedEnd)
+                        : computePreviewWire(snappedEnd, wirePreview.anchor);
+                    return (
+                      <g className="text-primary">
+                        <path
+                          d={preview.path}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeDasharray={wirePreview.targetKey ? undefined : "6 4"}
+                          strokeWidth={2.25}
+                          strokeLinecap="round"
+                        />
+                        <path
+                          d={preview.arrowPath}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth={2.25}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                        <circle cx={snappedEnd.x} cy={snappedEnd.y} r={4} fill="currentColor" />
+                      </g>
+                    );
+                  })()}
+              </svg>
+            )}
+            {!list &&
+              transferWires.map(({ edge, geometry, isBidirectional }) => {
+                const visual = originVisual(edge.origin);
+                const fromTitle = nodeByKey.get(edge.from)?.thread.title ?? edge.from;
+                const toTitle = nodeByKey.get(edge.to)?.thread.title ?? edge.to;
+                const originLabel = originLabels[edge.origin];
+                const cleanSummary = edge.latestSummary
+                  ? formatContextPreview(edge.latestSummary, 140)
+                  : null;
+                const dimmed = selected !== null && edge.from !== selected && edge.to !== selected;
+                return (
+                  <Tooltip key={JSON.stringify(["badge", edge.origin, edge.from, edge.to])}>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={`${originLabel}: ${fromTitle} → ${toTitle}`}
+                          className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full border px-1.5 py-0.5 text-3xs leading-none font-medium tabular-nums shadow-xs transition-[opacity,background-color] ${visual.badgeClass} ${dimmed ? "opacity-45 hover:opacity-100" : "opacity-100"}`}
+                          style={{ left: geometry.labelX, top: geometry.labelY }}
+                          onClick={() => onSelectEdge(edge)}
+                        >
+                          {isBidirectional ? `⇄ ${edge.count}` : edge.count}
+                        </button>
+                      }
+                    />
+                    <TooltipPopup side="top">
+                      <div className="max-w-xs space-y-0.5">
+                        <p className="font-medium">
+                          {originLabel}: {fromTitle} → {toTitle}
+                        </p>
+                        {cleanSummary && (
+                          <p className="text-2xs text-muted-foreground">{cleanSummary}</p>
+                        )}
+                        <p className="text-2xs text-muted-foreground">
+                          {gt`Click to inspect shared context`}
+                        </p>
+                      </div>
+                    </TooltipPopup>
+                  </Tooltip>
+                );
+              })}
+            {nodes.map((node) => {
+              const point = points.get(node.key);
+              const status = resolveThreadListStatus(node.thread);
+              const statusDotClass =
+                status === "working" || status === "preparing"
+                  ? "bg-primary"
+                  : status === "approval" ||
+                      status === "input" ||
+                      status === "action" ||
+                      status === "request"
+                    ? "bg-warning"
+                    : status === "failed" || status === "limited"
+                      ? "bg-destructive"
+                      : "bg-muted-foreground/50";
+              const isConnectDisabled =
+                (effectiveConnectMode &&
+                  activeConnectSource !== undefined &&
+                  activeConnectSource.key !== node.key &&
+                  activeConnectSource.projectKey !== node.projectKey) ||
+                (wirePreview !== null &&
+                  wirePreview.sourceKey !== node.key &&
+                  wirePreview.sourceProjectKey !== node.projectKey);
+              const isWireSource =
+                wirePreview && wirePreview.sourceKey === node.key ? wirePreview.port : null;
+              const isWireTarget = wirePreview?.targetKey === node.key;
+              const wireEligiblePort =
+                wirePreview &&
+                wirePreview.sourceKey !== node.key &&
+                wirePreview.sourceProjectKey === node.projectKey
+                  ? wirePreview.port === "output"
+                    ? "input"
+                    : "output"
+                  : null;
+
               return (
-                <Tooltip key={JSON.stringify(["badge", edge.origin, edge.from, edge.to])}>
-                  <TooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label={`${originLabel}: ${fromTitle} → ${toTitle}`}
-                        className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full border px-1.5 py-0.5 text-3xs leading-none font-medium tabular-nums shadow-xs transition-colors ${visual.badgeClass}`}
-                        style={{ left: geometry.labelX, top: geometry.labelY }}
-                        onClick={() => onSelectEdge(edge)}
-                      >
-                        {isBidirectional ? `⇄ ${edge.count}` : edge.count}
-                      </button>
+                <GraphNodeCard
+                  key={node.key}
+                  node={node}
+                  point={point}
+                  list={list}
+                  selected={node.key === selected}
+                  isConnectSource={effectiveConnectMode && activeConnectSource?.key === node.key}
+                  isConnectDisabled={isConnectDisabled}
+                  isDropTarget={dropTargetKey === node.key}
+                  isWireSource={isWireSource}
+                  isWireTarget={isWireTarget}
+                  wireEligiblePort={wireEligiblePort}
+                  canConnect={canConnect}
+                  statusLabel={labels[status]}
+                  statusDotClass={statusDotClass}
+                  connectionSummary={connectionSummaries.get(node.key)}
+                  onDropSidebarThread={handleSidebarDrop}
+                  onPortPointerDown={(port, event) => startPortWireDrag(node, point, port, event)}
+                  onPortPointerMove={(event) => movePortWireDrag(event)}
+                  onPortPointerUp={() => finishPortWireDrag()}
+                  onPortLostPointerCapture={() => finishPortWireDrag()}
+                  onPortKeyDown={(port, event) => handlePortKeyDown(node, port, event)}
+                  onKeyDown={(event) => {
+                    if (list || !point || !event.shiftKey || !event.key.startsWith("Arrow")) return;
+                    event.preventDefault();
+                    setPrevious(layout);
+                    move(
+                      node.key,
+                      point.x +
+                        (event.key === "ArrowLeft" ? -16 : event.key === "ArrowRight" ? 16 : 0),
+                      point.y +
+                        (event.key === "ArrowUp" ? -16 : event.key === "ArrowDown" ? 16 : 0),
+                    );
+                  }}
+                  onPointerDown={(event) => {
+                    drag.current = null;
+                    if (
+                      list ||
+                      !point ||
+                      effectiveConnectMode ||
+                      event.button !== 0 ||
+                      event.pointerType === "touch"
+                    )
+                      return;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    drag.current = {
+                      key: node.key,
+                      projectKey: node.projectKey,
+                      x: event.clientX,
+                      y: event.clientY,
+                      left: point.x,
+                      top: point.y,
+                      moved: false,
+                      snapshotLayout: new Map(layout),
+                      snapshotPoints: new Map(points),
+                      dropTarget: null,
+                    };
+                  }}
+                  onPointerMove={(event) => {
+                    const start = drag.current;
+                    if (!start || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                    const dx = event.clientX - start.x;
+                    const dy = event.clientY - start.y;
+                    if (!start.moved) {
+                      if (Math.hypot(dx, dy) < 4) return;
+                      setPrevious(layout);
+                      start.moved = true;
                     }
-                  />
-                  <TooltipPopup side="top">
-                    {edge.latestSummary
-                      ? `${originLabel}: ${fromTitle} → ${toTitle} (${edge.latestSummary})`
-                      : `${originLabel}: ${fromTitle} → ${toTitle}`}
-                  </TooltipPopup>
-                </Tooltip>
+                    const nextX = Math.max(0, start.left + (dx * 100) / zoom);
+                    const nextY = Math.max(0, start.top + (dy * 100) / zoom);
+                    move(node.key, nextX, nextY);
+                    const target = canConnect
+                      ? findDropConnectTarget(
+                          start.key,
+                          start.projectKey,
+                          { x: nextX, y: nextY },
+                          nodes,
+                          start.snapshotPoints,
+                        )
+                      : null;
+                    start.dropTarget = target;
+                    setDropTargetKey(target);
+                  }}
+                  onPointerUp={() => finishDrag()}
+                  onLostPointerCapture={() => finishDrag()}
+                  onClick={(event) => handleNodeClick(node, event)}
+                />
               );
             })}
-          {nodes.map((node) => {
-            const point = points.get(node.key);
-            const status = resolveThreadListStatus(node.thread);
-            const statusDotClass =
-              status === "working" || status === "preparing"
-                ? "bg-primary"
-                : status === "approval" ||
-                    status === "input" ||
-                    status === "action" ||
-                    status === "request"
-                  ? "bg-warning"
-                  : status === "failed" || status === "limited"
-                    ? "bg-destructive"
-                    : "bg-muted-foreground/50";
-            const isConnectDisabled =
-              (effectiveConnectMode &&
-                activeConnectSource !== undefined &&
-                activeConnectSource.key !== node.key &&
-                activeConnectSource.projectKey !== node.projectKey) ||
-              (wirePreview !== null &&
-                wirePreview.sourceKey !== node.key &&
-                wirePreview.sourceProjectKey !== node.projectKey);
-            const isWireSource =
-              wirePreview && wirePreview.sourceKey === node.key ? wirePreview.port : null;
-            const isWireTarget = wirePreview?.targetKey === node.key;
-            const wireEligiblePort =
-              wirePreview &&
-              wirePreview.sourceKey !== node.key &&
-              wirePreview.sourceProjectKey === node.projectKey
-                ? wirePreview.port === "output"
-                  ? "input"
-                  : "output"
-                : null;
-
-            return (
-              <GraphNodeCard
-                key={node.key}
-                node={node}
-                point={point}
-                list={list}
-                selected={node.key === selected}
-                isConnectSource={effectiveConnectMode && activeConnectSource?.key === node.key}
-                isConnectDisabled={isConnectDisabled}
-                isDropTarget={dropTargetKey === node.key}
-                isWireSource={isWireSource}
-                isWireTarget={isWireTarget}
-                wireEligiblePort={wireEligiblePort}
-                canConnect={canConnect}
-                statusLabel={labels[status]}
-                statusDotClass={statusDotClass}
-                connectionSummary={connectionSummaries.get(node.key)}
-                onDropSidebarThread={handleSidebarDrop}
-                onPortPointerDown={(port, event) => startPortWireDrag(node, point, port, event)}
-                onPortPointerMove={(event) => movePortWireDrag(event)}
-                onPortPointerUp={() => finishPortWireDrag()}
-                onPortLostPointerCapture={() => finishPortWireDrag()}
-                onPortKeyDown={(port, event) => handlePortKeyDown(node, port, event)}
-                onKeyDown={(event) => {
-                  if (list || !point || !event.shiftKey || !event.key.startsWith("Arrow")) return;
-                  event.preventDefault();
-                  setPrevious(layout);
-                  move(
-                    node.key,
-                    point.x +
-                      (event.key === "ArrowLeft" ? -16 : event.key === "ArrowRight" ? 16 : 0),
-                    point.y + (event.key === "ArrowUp" ? -16 : event.key === "ArrowDown" ? 16 : 0),
-                  );
-                }}
-                onPointerDown={(event) => {
-                  drag.current = null;
-                  if (
-                    list ||
-                    !point ||
-                    effectiveConnectMode ||
-                    event.button !== 0 ||
-                    event.pointerType === "touch"
-                  )
-                    return;
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  drag.current = {
-                    key: node.key,
-                    projectKey: node.projectKey,
-                    x: event.clientX,
-                    y: event.clientY,
-                    left: point.x,
-                    top: point.y,
-                    moved: false,
-                    snapshotLayout: new Map(layout),
-                    snapshotPoints: new Map(points),
-                    dropTarget: null,
-                  };
-                }}
-                onPointerMove={(event) => {
-                  const start = drag.current;
-                  if (!start || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-                  const dx = event.clientX - start.x;
-                  const dy = event.clientY - start.y;
-                  if (!start.moved) {
-                    if (Math.hypot(dx, dy) < 4) return;
-                    setPrevious(layout);
-                    start.moved = true;
-                  }
-                  const nextX = Math.max(0, start.left + (dx * 100) / zoom);
-                  const nextY = Math.max(0, start.top + (dy * 100) / zoom);
-                  move(node.key, nextX, nextY);
-                  const target = canConnect
-                    ? findDropConnectTarget(
-                        start.key,
-                        start.projectKey,
-                        { x: nextX, y: nextY },
-                        nodes,
-                        start.snapshotPoints,
-                      )
-                    : null;
-                  start.dropTarget = target;
-                  setDropTargetKey(target);
-                }}
-                onPointerUp={() => finishDrag()}
-                onLostPointerCapture={() => finishDrag()}
-                onClick={(event) => handleNodeClick(node, event)}
-              />
-            );
-          })}
+          </div>
         </div>
+        {!list && showLegend && (
+          <div
+            role="region"
+            aria-label={gt`Connection legend`}
+            className="pointer-events-auto absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border bg-background/95 px-3 py-2 text-xs text-muted-foreground shadow-sm backdrop-blur-xs"
+          >
+            <span className="flex items-center gap-1.5">
+              <svg aria-hidden="true" width={20} height={8}>
+                <path d="M0 4 H18" fill="none" stroke="currentColor" strokeWidth={1.5} />
+              </svg>
+              {gt`Lineage`}
+            </span>
+            <span className="flex items-center gap-1.5 text-primary">
+              <svg aria-hidden="true" width={20} height={8}>
+                <path
+                  d="M0 4 H18"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeDasharray="6 3"
+                  strokeWidth={1.5}
+                />
+              </svg>
+              {gt`Context transfer`}
+            </span>
+            <span className="flex items-center gap-1.5 text-success">
+              <svg aria-hidden="true" width={20} height={8}>
+                <path
+                  d="M0 4 H18"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeDasharray="2 3"
+                  strokeWidth={1.5}
+                />
+              </svg>
+              {gt`Dropped context`}
+            </span>
+            <span className="flex items-center gap-1.5 text-info">
+              <svg aria-hidden="true" width={20} height={8}>
+                <path
+                  d="M0 4 H18"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeDasharray="8 3 2 3"
+                  strokeWidth={1.5}
+                />
+              </svg>
+              {gt`Agent handoff`}
+            </span>
+            <span className="flex items-center gap-1.5 text-warning">
+              <svg aria-hidden="true" width={20} height={8}>
+                <path d="M0 4 H18" fill="none" stroke="currentColor" strokeWidth={1.75} />
+              </svg>
+              {gt`Agent message`}
+            </span>
+          </div>
+        )}
+        {!list && canConnect && nodes.length >= 2 && transfers.length === 0 && !showLegend && (
+          <div
+            role="status"
+            className="pointer-events-none absolute bottom-3 left-3 z-10 rounded-lg border bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow-xs backdrop-blur-xs"
+          >
+            {gt`Drag from a session's port to another session, or click Connect to share context.`}
+          </div>
+        )}
       </div>
     </>
   );
