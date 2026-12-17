@@ -52,6 +52,7 @@ import {
   ProviderDriverKind,
   type ScheduledTaskListResult,
   WorkflowRequestError,
+  WorkshopAgentsError,
   WorkshopError,
   WorkshopFactoryError,
   AuthSessionId,
@@ -168,6 +169,8 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as WorkshopFactory from "./WorkshopFactory.ts";
 import * as WorkshopTransfers from "./WorkshopTransfers.ts";
+import * as WorkshopAgentsService from "./workshop/WorkshopAgentsService.ts";
+import { isWorkshopHostAuthorized } from "./workshop/workshopAuth.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -2123,6 +2126,7 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const workshopAgents = yield* WorkshopAgentsService.WorkshopAgentsService;
       const workshopTransfer = yield* WorkshopTransfers.make;
       const workshopFactory = yield* WorkshopFactory.make;
       const workflows = yield* Workflows.Workflows;
@@ -3233,6 +3237,10 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
+        [WS_METHODS.workshopAgents]: (input) =>
+          isWorkshopHostAuthorized(currentSession.subject)
+            ? workshopAgents.handle(input)
+            : Effect.fail(new WorkshopAgentsError({ reason: "denied" })),
         [WS_METHODS.workshopTransfer]: (input) =>
           WorkshopTransfers.authorized(currentSession.subject)
             ? workshopTransfer(input)
@@ -4834,7 +4842,9 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const workshopAgents = yield* WorkshopAgentsService.WorkshopAgentsService;
     const sql = yield* SqlClient.SqlClient;
+    yield* workshopAgents.ensureStarterAgents.pipe(Effect.ignore);
     yield* WorkshopFactory.reconcileInterruptedOnStartup().pipe(Effect.orElseSucceed(() => 0));
     return HttpRouter.add(
       "GET",
@@ -5012,4 +5022,4 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide(NpmRelease.layer));
+).pipe(Layer.provide(Layer.merge(NpmRelease.layer, WorkshopAgentsService.layer)));

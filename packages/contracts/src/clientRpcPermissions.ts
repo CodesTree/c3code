@@ -91,6 +91,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
+  [WS_METHODS.workshopAgents]: AuthAccessWriteScope,
   [WS_METHODS.workshopTransfer]: AuthAccessWriteScope,
   [WS_METHODS.workshopFactory]: AuthAccessWriteScope,
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,
@@ -144,6 +145,8 @@ export function clientRpcRequiredScopes(
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
   }
+  if (method === WS_METHODS.workshopAgents)
+    return [AuthAccessWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.workshopTransfer)
     return [AuthAccessWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.workshopFactory)

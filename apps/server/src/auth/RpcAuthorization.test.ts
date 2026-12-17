@@ -45,6 +45,14 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it("requires access management and thread read and operate for workshop agents", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.workshopAgents, {})).toEqual([
+      AuthAccessWriteScope,
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+    ]);
+  });
+
   it("requires access management and thread read and operate for workshop transfers", () => {
     expect(clientRpcRequiredScopes(WS_METHODS.workshopTransfer, {})).toEqual([
       AuthAccessWriteScope,

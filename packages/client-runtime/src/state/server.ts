@@ -2595,6 +2595,10 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    workshopAgents: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workshop:agents",
+      tag: WS_METHODS.workshopAgents,
+    }),
     workshopTransfer: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workshop:transfer",
       tag: WS_METHODS.workshopTransfer,

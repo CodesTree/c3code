@@ -473,6 +473,9 @@ import {
   WorkflowRunsSubscribeInput,
 } from "./workflow.ts";
 import {
+  WorkshopAgentsError,
+  WorkshopAgentsRequest,
+  WorkshopAgentsResult,
   WorkshopError,
   WorkshopFactoryError,
   WorkshopFactoryRequest,
@@ -692,6 +695,7 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
+  workshopAgents: "workshop.agents",
   workshopTransfer: "workshop.transfer",
   workshopFactory: "workshop.factory",
   workflowsSubscribe: "workflows.subscribe",
@@ -2563,6 +2567,12 @@ const WsSubscribeServerLifecycleRpc = Rpc.make(WS_METHODS.subscribeServerLifecyc
   stream: true,
 });
 
+const WsWorkshopAgentsRpc = Rpc.make(WS_METHODS.workshopAgents, {
+  payload: WorkshopAgentsRequest,
+  success: WorkshopAgentsResult,
+  error: Schema.Union([WorkshopAgentsError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkshopTransferRpc = Rpc.make(WS_METHODS.workshopTransfer, {
   payload: WorkshopRequest,
   success: WorkshopResult,
@@ -2820,6 +2830,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,
+  WsWorkshopAgentsRpc,
   WsWorkshopTransferRpc,
   WsWorkshopFactoryRpc,
   WsWorkflowsAboutRpc,
