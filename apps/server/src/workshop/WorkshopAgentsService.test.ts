@@ -281,6 +281,73 @@ it.effect(
         .handle({ action: { type: "delete", agentId: "starter-foreman" } })
         .pipe(Effect.flip);
       assert.strictEqual(deleteStarterErr.reason, "cannotDeleteStarter");
+
+      // 8. Structured profile fields, Foreman fileEdits lock, skill toggles, and unified openDirectChat.
+      const foremanTryEdit = yield* agents.handle({
+        action: {
+          type: "update",
+          agentId: "starter-foreman",
+          projectId: ProjectId.make("proj-a"),
+          color: "teal",
+          conversationStyle: "concise",
+          askBeforeActing: "always",
+          worktreePolicy: "shared_root",
+          enabledMcpServers: ["github", "postgres"],
+          actions: {
+            fileEdits: true,
+            shellCommands: true,
+            webSearch: true,
+            browserPreview: false,
+            gitLocalCommit: true,
+            subagentSpawn: false,
+          },
+          limits: {
+            maxSpendUsd: 10,
+            maxTokens: 50_000 as never,
+            maxRetries: 3 as never,
+            maxTurns: 8 as never,
+          },
+        },
+      });
+      assert.strictEqual(foremanTryEdit.agent?.color, "teal");
+      assert.strictEqual(foremanTryEdit.agent?.conversationStyle, "concise");
+      assert.strictEqual(foremanTryEdit.agent?.askBeforeActing, "always");
+      assert.strictEqual(foremanTryEdit.agent?.worktreePolicy, "shared_root");
+      assert.deepStrictEqual(foremanTryEdit.agent?.enabledMcpServers, ["github", "postgres"]);
+      assert.strictEqual(foremanTryEdit.agent?.actions.fileEdits, false);
+      assert.strictEqual(foremanTryEdit.agent?.actions.gitLocalCommit, false);
+      assert.strictEqual(foremanTryEdit.agent?.actions.subagentSpawn, true);
+      assert.strictEqual(foremanTryEdit.agent?.limits.maxSpendUsd, 10);
+
+      // Disabling a skill excludes it from buildTurnContext without deleting the file.
+      const disabledSkill = yield* agents.handle({
+        action: {
+          type: "toggleSkill",
+          agentId: "starter-foreman",
+          projectId: ProjectId.make("proj-a"),
+          slug: "release-check",
+          enabled: false,
+        },
+      });
+      assert.strictEqual(disabledSkill.agent?.skills[0]?.enabled, false);
+      const preambleAfterToggle = yield* agents.buildTurnContext(
+        "starter-foreman",
+        ProjectId.make("proj-a"),
+      );
+      assert.isFalse(preambleAfterToggle.includes("Release Check: Pre-flight"));
+
+      // Unified openDirectChat with startNew: true creates a fresh 'direct' session tracked under openedSessions.
+      const directChat = yield* agents.handle({
+        action: {
+          type: "openDirectChat",
+          agentId: "starter-foreman",
+          projectId: ProjectId.make("proj-a"),
+          startNew: true,
+        },
+      });
+      assert.strictEqual(directChat.directThreadId, ThreadId.make("tune-thread-2"));
+      assert.strictEqual(directChat.agent?.openedSessions[0]?.kind, "direct");
+      assert.strictEqual(directChat.agent?.usage.directSessionCount, 2);
     }).pipe(Effect.provide(env.layer));
   },
 );

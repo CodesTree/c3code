@@ -3,6 +3,7 @@ import {
   ProjectId,
   ThreadId,
   WorkshopError,
+  type WorkshopAgentColor,
   type WorkshopAgentSessionKind,
   type WorkshopSessionGraphAgentBadge,
   type WorkshopSessionGraphLink,
@@ -167,6 +168,7 @@ interface AgentBadgeRow {
   readonly projectId: ProjectId;
   readonly agentId: string;
   readonly agentName: string;
+  readonly agentColor: WorkshopAgentColor;
   readonly sessionKind: WorkshopAgentSessionKind;
   readonly branch: string | null;
 }
@@ -366,7 +368,7 @@ const make = Effect.gen(function* () {
 
     const badgeRows = yield* sql<AgentBadgeRow>`
       SELECT s.thread_id AS threadId, s.project_id AS projectId, s.agent_id AS agentId,
-        a.name AS agentName, s.kind AS sessionKind, s.branch
+        a.name AS agentName, a.color AS agentColor, s.kind AS sessionKind, s.branch
       FROM workshop_agent_sessions s
       JOIN workshop_agents a ON a.id = s.agent_id
       JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id AND t.project_id = s.project_id
@@ -387,6 +389,7 @@ const make = Effect.gen(function* () {
         projectId: row.projectId,
         agentId: row.agentId,
         agentName: row.agentName,
+        agentColor: row.agentColor,
         sessionKind: row.sessionKind,
         branch: row.branch,
       });

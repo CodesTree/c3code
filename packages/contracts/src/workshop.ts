@@ -28,11 +28,68 @@ export const WorkshopStarterAgentKey = Schema.Literals([
 ]);
 export type WorkshopStarterAgentKey = typeof WorkshopStarterAgentKey.Type;
 
+export const WorkshopAgentColor = Schema.Literals([
+  "indigo",
+  "emerald",
+  "amber",
+  "rose",
+  "sky",
+  "violet",
+  "teal",
+  "slate",
+]);
+export type WorkshopAgentColor = typeof WorkshopAgentColor.Type;
+
+export const WorkshopAgentConversationStyle = Schema.Literals([
+  "concise",
+  "balanced",
+  "thorough",
+  "direct",
+]);
+export type WorkshopAgentConversationStyle = typeof WorkshopAgentConversationStyle.Type;
+
+export const WorkshopAgentActions = Schema.Struct({
+  fileEdits: Schema.Boolean,
+  shellCommands: Schema.Boolean,
+  webSearch: Schema.Boolean,
+  browserPreview: Schema.Boolean,
+  gitLocalCommit: Schema.Boolean,
+  subagentSpawn: Schema.Boolean,
+});
+export type WorkshopAgentActions = typeof WorkshopAgentActions.Type;
+
+export const WorkshopAgentAskPolicy = Schema.Literals(["smart", "always", "minimal"]);
+export type WorkshopAgentAskPolicy = typeof WorkshopAgentAskPolicy.Type;
+
+export const WorkshopAgentWorktreePolicy = Schema.Literals(["isolated", "shared_root"]);
+export type WorkshopAgentWorktreePolicy = typeof WorkshopAgentWorktreePolicy.Type;
+
+export const WorkshopAgentLimits = Schema.Struct({
+  maxSpendUsd: Schema.NullOr(Schema.Number),
+  maxTokens: Schema.NullOr(NonNegativeInt),
+  maxRetries: Schema.NullOr(NonNegativeInt),
+  maxTurns: Schema.NullOr(NonNegativeInt),
+});
+export type WorkshopAgentLimits = typeof WorkshopAgentLimits.Type;
+
+export const WorkshopAgentUsageSummary = Schema.Struct({
+  sessionCount: NonNegativeInt,
+  directSessionCount: NonNegativeInt,
+  factorySessionCount: NonNegativeInt,
+  measuredCostUsd: Schema.Number,
+  estimatedCostUsd: Schema.Number,
+  totalInputTokens: NonNegativeInt,
+  totalOutputTokens: NonNegativeInt,
+  pricingStatus: Schema.Literals(["measured", "estimated", "unavailable"]),
+});
+export type WorkshopAgentUsageSummary = typeof WorkshopAgentUsageSummary.Type;
+
 export const WorkshopAgentSkillIndex = Schema.Struct({
   slug: SkillSlug,
   name: ShortText,
   description: Schema.String.check(Schema.isMaxLength(512)),
   filePath: Schema.String.check(Schema.isMaxLength(1024)),
+  enabled: Schema.Boolean,
 });
 export type WorkshopAgentSkillIndex = typeof WorkshopAgentSkillIndex.Type;
 
@@ -41,6 +98,7 @@ export const WorkshopAgentSkill = Schema.Struct({
   name: ShortText,
   description: Schema.String.check(Schema.isMaxLength(512)),
   filePath: Schema.String.check(Schema.isMaxLength(1024)),
+  enabled: Schema.Boolean,
   content: MarkdownDoc,
 });
 export type WorkshopAgentSkill = typeof WorkshopAgentSkill.Type;
@@ -48,6 +106,7 @@ export type WorkshopAgentSkill = typeof WorkshopAgentSkill.Type;
 export const WorkshopAgentSessionKind = Schema.Literals([
   "coding",
   "tuning",
+  "direct",
   "general_subagent",
   "review",
 ]);
@@ -87,6 +146,8 @@ export const WorkshopAgentProfile = Schema.Struct({
   slug: SkillSlug,
   name: ShortText,
   roleDescription: Schema.String.check(Schema.isMaxLength(512)),
+  color: WorkshopAgentColor,
+  conversationStyle: WorkshopAgentConversationStyle,
   isStarter: Schema.Boolean,
   starterKey: Schema.NullOr(WorkshopStarterAgentKey),
   isActive: Schema.Boolean,
@@ -94,6 +155,12 @@ export const WorkshopAgentProfile = Schema.Struct({
   model: Schema.NullOr(ShortText),
   modelOptionsJson: Schema.NullOr(MediumText),
   tuningThreadId: Schema.NullOr(ThreadId),
+  actions: WorkshopAgentActions,
+  enabledMcpServers: Schema.NullOr(Schema.Array(ShortText)),
+  askBeforeActing: WorkshopAgentAskPolicy,
+  worktreePolicy: WorkshopAgentWorktreePolicy,
+  limits: WorkshopAgentLimits,
+  usage: WorkshopAgentUsageSummary,
   soulMarkdown: MarkdownDoc,
   userMarkdown: MarkdownDoc,
   memoryMarkdown: MarkdownDoc,
@@ -103,6 +170,76 @@ export const WorkshopAgentProfile = Schema.Struct({
   updatedAt: Schema.String,
 });
 export type WorkshopAgentProfile = typeof WorkshopAgentProfile.Type;
+
+export const WorkshopAgentImportSkill = Schema.Struct({
+  slug: SkillSlug,
+  name: ShortText,
+  description: Schema.String.check(Schema.isMaxLength(512)),
+  content: MarkdownDoc,
+});
+export type WorkshopAgentImportSkill = typeof WorkshopAgentImportSkill.Type;
+
+export const WorkshopAgentImportFile = Schema.Struct({
+  relativePath: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  content: MarkdownDoc,
+});
+export type WorkshopAgentImportFile = typeof WorkshopAgentImportFile.Type;
+
+export const WorkshopAgentImportSource = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("localPath"),
+    path: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("githubUrl"),
+    url: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("uploadedFiles"),
+    label: ShortText,
+    files: Schema.Array(WorkshopAgentImportFile).check(Schema.isMaxLength(40)),
+  }),
+]);
+export type WorkshopAgentImportSource = typeof WorkshopAgentImportSource.Type;
+
+export const WorkshopAgentImportPreview = Schema.Struct({
+  sourceKind: Schema.Literals(["localPath", "githubUrl", "uploadedFiles"]),
+  sourceSummary: ShortText,
+  name: ShortText,
+  roleDescription: Schema.String.check(Schema.isMaxLength(512)),
+  color: WorkshopAgentColor,
+  conversationStyle: WorkshopAgentConversationStyle,
+  soulMarkdown: MarkdownDoc,
+  userMarkdown: MarkdownDoc,
+  skills: Schema.Array(WorkshopAgentImportSkill),
+  actions: WorkshopAgentActions,
+  askBeforeActing: WorkshopAgentAskPolicy,
+  worktreePolicy: WorkshopAgentWorktreePolicy,
+  limits: WorkshopAgentLimits,
+  warnings: Schema.Array(MediumText),
+});
+export type WorkshopAgentImportPreview = typeof WorkshopAgentImportPreview.Type;
+
+export const WorkshopAgentExportBundle = Schema.Struct({
+  formatVersion: Schema.Literal(1),
+  exportedAt: Schema.String,
+  agent: Schema.Struct({
+    name: ShortText,
+    slug: SkillSlug,
+    roleDescription: Schema.String.check(Schema.isMaxLength(512)),
+    color: WorkshopAgentColor,
+    conversationStyle: WorkshopAgentConversationStyle,
+    soulMarkdown: MarkdownDoc,
+    userMarkdown: MarkdownDoc,
+    skills: Schema.Array(WorkshopAgentImportSkill),
+    actions: WorkshopAgentActions,
+    askBeforeActing: WorkshopAgentAskPolicy,
+    worktreePolicy: WorkshopAgentWorktreePolicy,
+    limits: WorkshopAgentLimits,
+  }),
+  markdownExport: MarkdownDoc,
+});
+export type WorkshopAgentExportBundle = typeof WorkshopAgentExportBundle.Type;
 
 const WorkshopAgentsAction = Schema.Union([
   Schema.Struct({
@@ -120,8 +257,15 @@ const WorkshopAgentsAction = Schema.Union([
     projectId: Schema.NullOr(ProjectId),
     name: ShortText,
     roleDescription: Schema.String.check(Schema.isMaxLength(512)),
+    color: Schema.optional(WorkshopAgentColor),
+    conversationStyle: Schema.optional(WorkshopAgentConversationStyle),
     providerInstanceId: Schema.NullOr(ProviderInstanceId),
     model: Schema.NullOr(ShortText),
+    actions: Schema.optional(WorkshopAgentActions),
+    enabledMcpServers: Schema.optional(Schema.NullOr(Schema.Array(ShortText))),
+    askBeforeActing: Schema.optional(WorkshopAgentAskPolicy),
+    worktreePolicy: Schema.optional(WorkshopAgentWorktreePolicy),
+    limits: Schema.optional(WorkshopAgentLimits),
     soulMarkdown: Schema.optional(MarkdownDoc),
     userMarkdown: Schema.optional(MarkdownDoc),
     memoryMarkdown: Schema.optional(MarkdownDoc),
@@ -132,10 +276,17 @@ const WorkshopAgentsAction = Schema.Union([
     projectId: Schema.NullOr(ProjectId),
     name: Schema.optional(ShortText),
     roleDescription: Schema.optional(Schema.String.check(Schema.isMaxLength(512))),
+    color: Schema.optional(WorkshopAgentColor),
+    conversationStyle: Schema.optional(WorkshopAgentConversationStyle),
     isActive: Schema.optional(Schema.Boolean),
     providerInstanceId: Schema.optional(Schema.NullOr(ProviderInstanceId)),
     model: Schema.optional(Schema.NullOr(ShortText)),
     modelOptionsJson: Schema.optional(Schema.NullOr(MediumText)),
+    actions: Schema.optional(WorkshopAgentActions),
+    enabledMcpServers: Schema.optional(Schema.NullOr(Schema.Array(ShortText))),
+    askBeforeActing: Schema.optional(WorkshopAgentAskPolicy),
+    worktreePolicy: Schema.optional(WorkshopAgentWorktreePolicy),
+    limits: Schema.optional(WorkshopAgentLimits),
     soulMarkdown: Schema.optional(MarkdownDoc),
     userMarkdown: Schema.optional(MarkdownDoc),
     memoryMarkdown: Schema.optional(MarkdownDoc),
@@ -163,14 +314,44 @@ const WorkshopAgentsAction = Schema.Union([
     content: MarkdownDoc,
   }),
   Schema.Struct({
+    type: Schema.Literal("toggleSkill"),
+    agentId: Id,
+    projectId: Schema.NullOr(ProjectId),
+    slug: SkillSlug,
+    enabled: Schema.Boolean,
+  }),
+  Schema.Struct({
     type: Schema.Literal("deleteSkill"),
     agentId: Id,
     slug: SkillSlug,
   }),
   Schema.Struct({
+    type: Schema.Literal("openDirectChat"),
+    agentId: Id,
+    projectId: ProjectId,
+    startNew: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
     type: Schema.Literal("openTuningSession"),
     agentId: Id,
     projectId: ProjectId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("previewImport"),
+    source: WorkshopAgentImportSource,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("confirmImport"),
+    scope: WorkshopAgentScope,
+    projectId: Schema.NullOr(ProjectId),
+    providerInstanceId: Schema.NullOr(ProviderInstanceId),
+    model: Schema.NullOr(ShortText),
+    preview: WorkshopAgentImportPreview,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("exportAgent"),
+    agentId: Id,
+    projectId: Schema.NullOr(ProjectId),
   }),
 ]);
 export type WorkshopAgentsAction = typeof WorkshopAgentsAction.Type;
@@ -185,6 +366,9 @@ export const WorkshopAgentsResult = Schema.Struct({
   agent: Schema.NullOr(WorkshopAgentProfile),
   skill: Schema.NullOr(WorkshopAgentSkill),
   tuningThreadId: Schema.NullOr(ThreadId),
+  directThreadId: Schema.NullOr(ThreadId),
+  importPreview: Schema.NullOr(WorkshopAgentImportPreview),
+  exportedBundle: Schema.NullOr(WorkshopAgentExportBundle),
 });
 export type WorkshopAgentsResult = typeof WorkshopAgentsResult.Type;
 
@@ -198,6 +382,8 @@ export class WorkshopAgentsError extends Schema.TaggedError<WorkshopAgentsError>
       "agentModelUnassigned",
       "providerUnavailable",
       "cannotDeleteStarter",
+      "importBlocked",
+      "importFailed",
     ]),
   },
 ) {}
@@ -439,6 +625,7 @@ export const WorkshopSessionGraphAgentBadge = Schema.Struct({
   projectId: ProjectId,
   agentId: Id,
   agentName: ShortText,
+  agentColor: WorkshopAgentColor,
   sessionKind: WorkshopAgentSessionKind,
   branch: Schema.NullOr(ShortText),
 });

@@ -1,4 +1,13 @@
-import type { WorkshopAgentSkillIndex, WorkshopStarterAgentKey } from "@t3tools/contracts";
+import type {
+  WorkshopAgentActions,
+  WorkshopAgentAskPolicy,
+  WorkshopAgentColor,
+  WorkshopAgentConversationStyle,
+  WorkshopAgentLimits,
+  WorkshopAgentSkillIndex,
+  WorkshopAgentWorktreePolicy,
+  WorkshopStarterAgentKey,
+} from "@t3tools/contracts";
 import { quoteColonPlainScalars } from "../provider/Drivers/skillFrontmatter.ts";
 
 export interface StarterAgentDefinition {
@@ -6,8 +15,90 @@ export interface StarterAgentDefinition {
   readonly starterKey: WorkshopStarterAgentKey;
   readonly slug: string;
   readonly name: string;
+  readonly color: WorkshopAgentColor;
+  readonly conversationStyle: WorkshopAgentConversationStyle;
   readonly roleDescription: string;
   readonly soulMarkdown: string;
+}
+
+export const EMPTY_AGENT_LIMITS: WorkshopAgentLimits = {
+  maxSpendUsd: null,
+  maxTokens: null,
+  maxRetries: null,
+  maxTurns: null,
+};
+
+export function defaultAgentActions(
+  starterKey: WorkshopStarterAgentKey | null,
+): WorkshopAgentActions {
+  if (starterKey === "foreman") {
+    return {
+      fileEdits: false,
+      shellCommands: false,
+      webSearch: true,
+      browserPreview: false,
+      gitLocalCommit: false,
+      subagentSpawn: true,
+    };
+  }
+  if (starterKey === "task_evaluator") {
+    return {
+      fileEdits: false,
+      shellCommands: false,
+      webSearch: true,
+      browserPreview: false,
+      gitLocalCommit: false,
+      subagentSpawn: false,
+    };
+  }
+  if (starterKey === "frontend_builder") {
+    return {
+      fileEdits: true,
+      shellCommands: true,
+      webSearch: true,
+      browserPreview: true,
+      gitLocalCommit: true,
+      subagentSpawn: false,
+    };
+  }
+  return {
+    fileEdits: true,
+    shellCommands: true,
+    webSearch: true,
+    browserPreview: false,
+    gitLocalCommit: true,
+    subagentSpawn: false,
+  };
+}
+
+// Foreman is strictly a pure orchestrator: fileEdits and gitLocalCommit can never be enabled.
+export function sanitizeAgentActions(
+  actions:
+    | {
+        readonly [K in keyof WorkshopAgentActions]?: boolean | undefined;
+      }
+    | null
+    | undefined,
+  starterKey: WorkshopStarterAgentKey | null,
+): WorkshopAgentActions {
+  const defaults = defaultAgentActions(starterKey);
+  const merged: WorkshopAgentActions = {
+    fileEdits: actions?.fileEdits ?? defaults.fileEdits,
+    shellCommands: actions?.shellCommands ?? defaults.shellCommands,
+    webSearch: actions?.webSearch ?? defaults.webSearch,
+    browserPreview: actions?.browserPreview ?? defaults.browserPreview,
+    gitLocalCommit: actions?.gitLocalCommit ?? defaults.gitLocalCommit,
+    subagentSpawn: actions?.subagentSpawn ?? defaults.subagentSpawn,
+  };
+  if (starterKey === "foreman") {
+    return {
+      ...merged,
+      fileEdits: false,
+      gitLocalCommit: false,
+      subagentSpawn: true,
+    };
+  }
+  return merged;
 }
 
 export const STARTER_AGENTS: readonly StarterAgentDefinition[] = [
@@ -16,6 +107,8 @@ export const STARTER_AGENTS: readonly StarterAgentDefinition[] = [
     starterKey: "foreman",
     slug: "foreman",
     name: "Foreman",
+    color: "amber",
+    conversationStyle: "direct",
     roleDescription:
       "Pure orchestrator: evaluates goals with the roster, delegates tasks, tracks progress, and reports outcomes without writing code directly.",
     soulMarkdown: `# Foreman
@@ -36,6 +129,8 @@ You are the **Foreman**, a pure orchestrator for this project's Software Factory
     starterKey: "task_evaluator",
     slug: "task-evaluator",
     name: "Task Evaluator / Project Manager",
+    color: "violet",
+    conversationStyle: "concise",
     roleDescription:
       "Evaluates whether multi-agent orchestration is needed vs. single-session execution, clarifies minimal scope, and prevents overhead.",
     soulMarkdown: `# Task Evaluator / Project Manager
@@ -54,6 +149,8 @@ You evaluate incoming Group Chat goals and help the Foreman choose the leanest e
     starterKey: "backend_builder",
     slug: "backend-builder",
     name: "Backend Builder",
+    color: "indigo",
+    conversationStyle: "balanced",
     roleDescription: "Implements backend services, contracts, persistence, and server-side tests.",
     soulMarkdown: `# Backend Builder
 
@@ -71,6 +168,8 @@ You implement server services, wire contracts, database migrations, and focused 
     starterKey: "frontend_builder",
     slug: "frontend-builder",
     name: "Frontend Builder",
+    color: "emerald",
+    conversationStyle: "balanced",
     roleDescription: "Implements frontend UI, state, components, and client-side verification.",
     soulMarkdown: `# Frontend Builder
 
@@ -88,6 +187,8 @@ You build clean, responsive, accessible frontend components, client state wiring
     starterKey: "code_simplifier",
     slug: "code-simplifier",
     name: "Code Readability & Simplifier",
+    color: "rose",
+    conversationStyle: "direct",
     roleDescription:
       "Senior code reviewer ensuring human-readable code, eliminating bloat functions, and removing slop code and unnecessary comments.",
     soulMarkdown: `# Code Readability & Simplifier
@@ -161,14 +262,37 @@ export function parseSkillFrontmatter(
   return { name, description };
 }
 
+const STYLE_GUIDANCE: Record<WorkshopAgentConversationStyle, string> = {
+  concise: "Keep responses crisp and minimal; lead with the answer or concrete change.",
+  balanced: "Be clear and structured; include key trade-offs without unnecessary verbosity.",
+  thorough: "Explain reasoning, edge cases, and verification steps carefully.",
+  direct: "Be candid, direct, and low-ceremony; call out issues immediately.",
+};
+
+const ASK_POLICY_GUIDANCE: Record<WorkshopAgentAskPolicy, string> = {
+  always: "Ask the user before running mutations, edits, or shell commands.",
+  smart:
+    "Proceed autonomously on routine local work; pause only for ambiguous product decisions or server-gated external/irreversible operations.",
+  minimal:
+    "Work hands-off on local scoped tasks; hard server safety gates on push, merge, deploy, and destructive operations remain strictly enforced.",
+};
+
 export function buildAgentContextPreamble(input: {
   readonly agentName: string;
+  readonly conversationStyle?: WorkshopAgentConversationStyle;
+  readonly actions?: WorkshopAgentActions;
+  readonly enabledMcpServers?: readonly string[] | null;
+  readonly askBeforeActing?: WorkshopAgentAskPolicy;
+  readonly worktreePolicy?: WorkshopAgentWorktreePolicy;
   readonly soulMarkdown: string;
   readonly userMarkdown: string;
   readonly memoryMarkdown: string;
   readonly skills: readonly WorkshopAgentSkillIndex[];
 }): string {
   const sections: string[] = [`[Workshop Agent: ${input.agentName}]`];
+  if (input.conversationStyle) {
+    sections.push(`## CONVERSATION STYLE\n${STYLE_GUIDANCE[input.conversationStyle]}`);
+  }
   if (input.soulMarkdown.trim()) {
     sections.push(`## SOUL\n${input.soulMarkdown.trim()}`);
   }
@@ -178,14 +302,50 @@ export function buildAgentContextPreamble(input: {
   if (input.memoryMarkdown.trim()) {
     sections.push(`## SCOPED MEMORY\n${input.memoryMarkdown.trim()}`);
   }
-  if (input.skills.length > 0) {
+  const enabledSkills = input.skills.filter((skill) => skill.enabled);
+  if (enabledSkills.length > 0) {
     // Progressive disclosure: pass compact frontmatter index only so full SKILL.md bodies load on demand.
-    const indexLines = input.skills.map((skill) =>
+    const indexLines = enabledSkills.map((skill) =>
       skill.description
         ? `- **${skill.name}** (${skill.slug}): ${skill.description} (read \`${skill.filePath}\` when needed)`
         : `- **${skill.name}** (${skill.slug}): read \`${skill.filePath}\` when needed`,
     );
     sections.push(`## AVAILABLE SKILLS (Load on Demand)\n${indexLines.join("\n")}`);
+  }
+  if (input.actions) {
+    const allowed: string[] = [];
+    const disallowed: string[] = [];
+    const entries: readonly [string, boolean][] = [
+      ["file edits", input.actions.fileEdits],
+      ["shell commands", input.actions.shellCommands],
+      ["web search", input.actions.webSearch],
+      ["browser preview", input.actions.browserPreview],
+      ["local git commits", input.actions.gitLocalCommit],
+      ["sub-agent spawning", input.actions.subagentSpawn],
+    ];
+    for (const [label, enabled] of entries) {
+      if (enabled) allowed.push(label);
+      else disallowed.push(label);
+    }
+    const capabilityLines = [
+      `Enabled actions: ${allowed.length > 0 ? allowed.join(", ") : "none"}`,
+      ...(disallowed.length > 0
+        ? [`Disabled actions (do not perform): ${disallowed.join(", ")}`]
+        : []),
+      ...(input.enabledMcpServers !== undefined && input.enabledMcpServers !== null
+        ? [
+            `Allowed MCP servers: ${
+              input.enabledMcpServers.length > 0 ? input.enabledMcpServers.join(", ") : "none"
+            }`,
+          ]
+        : []),
+      ...(input.askBeforeActing
+        ? [
+            `Ask before acting (${input.askBeforeActing}): ${ASK_POLICY_GUIDANCE[input.askBeforeActing]}`,
+          ]
+        : []),
+    ];
+    sections.push(`## CAPABILITIES & SAFETY\n${capabilityLines.join("\n")}`);
   }
   return sections.join("\n\n");
 }

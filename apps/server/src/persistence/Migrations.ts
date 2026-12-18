@@ -163,6 +163,7 @@ import Migration0145 from "./Migrations/145_WorkshopTransfers.ts";
 import Migration0146 from "./Migrations/146_WorkshopGlobalKnowledge.ts";
 import Migration0147 from "./Migrations/147_WorkshopFactory.ts";
 import Migration0148 from "./Migrations/148_WorkshopV2.ts";
+import Migration0149 from "./Migrations/149_WorkshopV2Profiles.ts";
 import Migration0144 from "./Migrations/144_ScheduledTaskSendMode.ts";
 
 const migrationEntries = [
@@ -315,6 +316,7 @@ const migrationEntries = [
   [146, "WorkshopGlobalKnowledge", Migration0146],
   [147, "WorkshopFactory", Migration0147],
   [148, "WorkshopV2", Migration0148],
+  [149, "WorkshopV2Profiles", Migration0149],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
