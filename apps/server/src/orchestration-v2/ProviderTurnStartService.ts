@@ -50,6 +50,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as WorkshopAgentSummons from "../workshop/WorkshopAgentSummons.ts";
 import * as WorkshopSessionGraph from "../workshop/WorkshopSessionGraph.ts";
 import {
   makeRestoreMissingWorktree,
@@ -483,6 +484,9 @@ export const layer: Layer.Layer<
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const workshopSessionGraph = yield* WorkshopSessionGraph.WorkshopSessionGraph;
+    const workshopAgentSummons = yield* Effect.serviceOption(
+      WorkshopAgentSummons.WorkshopAgentSummons,
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1811,9 +1815,19 @@ export const layer: Layer.Layer<
       ]
         .filter((part) => part !== "")
         .join("\n\n");
-      const linkedContext = slashCommand
+      const linkedGraphContext = slashCommand
         ? ""
         : yield* WorkshopSessionGraph.forProvider(workshopSessionGraph, projection.thread.id);
+      const summonedAgentContext = slashCommand
+        ? ""
+        : yield* WorkshopAgentSummons.forProvider(workshopAgentSummons, {
+            threadId: projection.thread.id,
+            projectId: projection.thread.projectId,
+            text: userText,
+          });
+      const linkedContext = [linkedGraphContext, summonedAgentContext]
+        .filter((part) => part !== "")
+        .join("\n\n");
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );

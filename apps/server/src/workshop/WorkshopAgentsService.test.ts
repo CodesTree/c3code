@@ -19,6 +19,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as WorkshopAgentSummons from "./WorkshopAgentSummons.ts";
 import * as WorkshopAgentsService from "./WorkshopAgentsService.ts";
 
 function makeTestEnv() {
@@ -139,9 +140,10 @@ function makeTestEnv() {
   );
 
   const serviceLayer = WorkshopAgentsService.layer.pipe(Layer.provide(baseLayer));
+  const summonsLayer = WorkshopAgentSummons.layer.pipe(Layer.provide(baseLayer));
 
   return {
-    layer: Layer.merge(baseLayer, serviceLayer),
+    layer: Layer.mergeAll(baseLayer, serviceLayer, summonsLayer),
     launchedCalls,
   };
 }
@@ -467,6 +469,34 @@ it.effect(
         })
         .pipe(Effect.flip);
       assert.strictEqual(blockedHost.reason, "importBlocked");
+
+      // 6. ~agent summoning in a normal thread injects persona + isolated memory without cross-project leaks.
+      const summons = yield* WorkshopAgentSummons.WorkshopAgentSummons;
+      const normalThreadId = ThreadId.make("normal-chat-1");
+      const summonedA = yield* summons.resolveForThreadMessage({
+        threadId: normalThreadId,
+        projectId: ProjectId.make("proj-a"),
+        text: "Hey ~security-auditor please check our login handler",
+      });
+      assert.isTrue(summonedA.includes("Security Auditor"));
+      assert.isTrue(summonedA.includes("TOP_SECRET_PROJECT_MEMORY"));
+      assert.isTrue(summonedA.includes("OWASP Check"));
+
+      // Cross-project summon of a Project A agent from Project B resolves to empty context.
+      const summonedB = yield* summons.resolveForThreadMessage({
+        threadId: ThreadId.make("normal-chat-2"),
+        projectId: ProjectId.make("proj-b"),
+        text: "Hey ~security-auditor please check our login handler",
+      });
+      assert.strictEqual(summonedB, "");
+
+      // Normal thread summon is recorded under the agent's openedSessions as kind 'direct'.
+      const refreshed = yield* agents.getAgentProfile(imported.agent!.id, ProjectId.make("proj-a"));
+      assert.isTrue(
+        refreshed.openedSessions.some(
+          (session) => session.threadId === normalThreadId && session.kind === "direct",
+        ),
+      );
     }).pipe(Effect.provide(env.layer));
   },
 );

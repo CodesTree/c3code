@@ -4,7 +4,9 @@ import { unified } from "unified";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  detectComposerAgentTrigger,
   detectComposerTrigger,
+  parseAgentSummons,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
@@ -203,5 +205,37 @@ describe("parseSideChatCommand", () => {
     expect(parseSideChatCommand("/btw \n\n  retries: 3\n  timeout: 30")).toEqual({
       prompt: "  retries: 3\n  timeout: 30",
     });
+  });
+});
+
+describe("detectComposerAgentTrigger & parseAgentSummons", () => {
+  it("detects ~agent tokens and ignores home paths and numeric approximations", () => {
+    expect(detectComposerAgentTrigger("~", 0, 1)).toEqual({
+      kind: "agent",
+      query: "",
+      rangeStart: 0,
+      rangeEnd: 1,
+    });
+    expect(detectComposerAgentTrigger("~backend-builder", 4, 20)).toEqual({
+      kind: "agent",
+      query: "backend-builder",
+      rangeStart: 4,
+      rangeEnd: 20,
+    });
+    expect(detectComposerAgentTrigger("~/src/app.ts", 0, 12)).toBeNull();
+    expect(detectComposerAgentTrigger("~10", 0, 3)).toBeNull();
+    expect(detectComposerAgentTrigger("~2.5", 0, 4)).toBeNull();
+  });
+
+  it("extracts unique ~slug summons while ignoring code blocks and paths", () => {
+    const prompt = [
+      "Please ask ~backend-builder and ~Code-Simplifier to check ~/config.json.",
+      "Ignore `~inline-ignored` and:",
+      "```ts",
+      "// ~fenced-ignored",
+      "```",
+      "Ping ~backend-builder again!",
+    ].join("\n");
+    expect(parseAgentSummons(prompt)).toEqual(["backend-builder", "code-simplifier"]);
   });
 });

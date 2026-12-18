@@ -492,3 +492,75 @@ it.effect(
     }).pipe(Effect.provide(env.layer));
   },
 );
+
+it.effect(
+  "routes ~agent summons in Group Chat, auto-pulls summoned agents into roster, and enforces per-agent spend caps",
+  () => {
+    const env = makeTestEnv();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const agents = yield* WorkshopAgentsService.WorkshopAgentsService;
+      const factory = yield* WorkshopFactoryService.WorkshopFactoryService;
+      const projectId = ProjectId.make("proj-1");
+
+      yield* agents.handle({
+        action: {
+          type: "update",
+          agentId: "starter-foreman",
+          projectId,
+          providerInstanceId: ProviderInstanceId.make("dev-replay"),
+          model: "foreman-model",
+        },
+      });
+
+      const custom = yield* agents.handle({
+        action: {
+          type: "create",
+          scope: "project",
+          projectId,
+          name: "DB Architect",
+          roleDescription: "Designs SQLite schemas and indexes.",
+          providerInstanceId: ProviderInstanceId.make("dev-replay"),
+          model: "builder-model",
+        },
+      });
+      const dbAgent = custom.agent!;
+
+      // Summoning ~db-architect pulls it into the project roster automatically and delegates directly to it.
+      const summoned = yield* factory.handle({
+        action: {
+          type: "sendGroupMessage",
+          projectId,
+          content: "~db-architect review the workshop table indexes",
+        },
+      });
+      assert.isTrue(summoned.state.roster.some((member) => member.id === dbAgent.id));
+      assert.isTrue(summoned.state.sessions.some((session) => session.agentId === dbAgent.id));
+
+      // Per-agent spend cap tighter than project cap triggers a budgetExceeded pause gate.
+      yield* agents.handle({
+        action: {
+          type: "update",
+          agentId: dbAgent.id,
+          projectId,
+          limits: {
+            maxSpendUsd: 0.25,
+            maxTokens: null,
+            maxRetries: null,
+            maxTurns: null,
+          },
+        },
+      });
+      const capErr = yield* factory
+        .handle({
+          action: {
+            type: "sendGroupMessage",
+            projectId,
+            content: "~db-architect run another pass",
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(capErr.reason, "budgetExceeded");
+    }).pipe(Effect.provide(env.layer));
+  },
+);

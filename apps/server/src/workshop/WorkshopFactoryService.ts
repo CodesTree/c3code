@@ -23,6 +23,7 @@ import {
   type WorkshopProjectSettings,
   type WorkshopSpendSummary,
 } from "@t3tools/contracts";
+import { parseAgentSummons } from "@t3tools/shared/composerTrigger";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -443,7 +444,7 @@ const make = Effect.gen(function* () {
           ...(input.existingBranch ? { branch: input.existingBranch } : {}),
         };
         plannedBranch = input.existingBranch ?? null;
-      } else {
+      } else if (input.ownerAgent.worktreePolicy !== "shared_root") {
         const shortId = (yield* random.uuidV4()).slice(0, 8);
         const branchSlug = slugifyAgentName(input.ownerAgent.slug, "agent");
         plannedBranch = `workshop/${branchSlug}-${shortId}`;
@@ -1043,6 +1044,7 @@ const make = Effect.gen(function* () {
       yield* enforceExecutionGates(action.projectId, settings);
 
       const roster = yield* listProjectRoster(action.projectId);
+      const availableAgents = yield* agentsService.listAgents(action.projectId);
       const foreman = roster.find((agent) => agent.starterKey === "foreman");
       if (!foreman) return yield* unavailable;
       // Validate Foreman's predefined model strictly before starting orchestration (no silent fallback).
@@ -1055,6 +1057,31 @@ const make = Effect.gen(function* () {
         content: trimmed,
         relatedThreadId: null,
       });
+
+      const summonedSlugs = parseAgentSummons(trimmed);
+      const summonedAgents: WorkshopAgentProfile[] = [];
+      for (const slug of summonedSlugs) {
+        const found =
+          availableAgents.find(
+            (candidate) =>
+              candidate.isActive &&
+              candidate.scope === "project" &&
+              candidate.slug.toLowerCase() === slug,
+          ) ??
+          availableAgents.find(
+            (candidate) => candidate.isActive && candidate.slug.toLowerCase() === slug,
+          );
+        if (!found) continue;
+        if (!roster.some((member) => member.id === found.id)) {
+          yield* sql`
+            INSERT OR IGNORE INTO workshop_project_roster(project_id, agent_id, added_at)
+            VALUES(${action.projectId}, ${found.id}, ${now})
+          `;
+        }
+        if (found.starterKey !== "foreman") {
+          summonedAgents.push(found);
+        }
+      }
 
       const isMultiStep = looksMultiStepGoal(trimmed);
       const evaluator = roster.find(
@@ -1076,12 +1103,63 @@ const make = Effect.gen(function* () {
 
       let targets: readonly WorkshopAgentProfile[] = [];
       if (action.targetAgentId) {
-        const explicit = roster.find((agent) => agent.id === action.targetAgentId);
+        const explicit =
+          roster.find((agent) => agent.id === action.targetAgentId) ??
+          availableAgents.find((agent) => agent.id === action.targetAgentId);
         if (!explicit) return yield* unavailable;
         if (explicit.starterKey === "foreman") return yield* foremanCannotCode;
         targets = [explicit];
+      } else if (summonedAgents.length > 0) {
+        targets = summonedAgents;
       } else {
         targets = selectTargetAgentsForGoal(trimmed, roster);
+      }
+
+      // Enforce per-agent runtime limits (spend & turns) alongside project-wide limits.
+      const spendSnapshot = yield* computeSpendSummary(settings.maxSpendUsd);
+      const totalSpendUsd = spendSnapshot.measuredCostUsd + spendSnapshot.estimatedCostUsd;
+      for (const candidate of targets) {
+        if (
+          candidate.limits.maxSpendUsd !== null &&
+          candidate.limits.maxSpendUsd > 0 &&
+          totalSpendUsd >= candidate.limits.maxSpendUsd
+        ) {
+          yield* sql`
+            UPDATE workshop_project_settings
+            SET active_execution_status = 'paused', updated_at = ${now}
+            WHERE project_id = ${action.projectId}
+          `;
+          yield* insertInboxItem({
+            projectId: action.projectId,
+            kind: "pause_gate",
+            gateKind: "budget_limit",
+            title: `${candidate.name} spend cap reached ($${candidate.limits.maxSpendUsd.toFixed(2)})`,
+            body: `Agent "${candidate.name}" reached its configured spend cap ($${candidate.limits.maxSpendUsd.toFixed(2)}). Increase the agent cap or approve resuming.`,
+            agentId: candidate.id,
+            threadId: null,
+          });
+          return yield* budgetExceeded;
+        }
+        if (
+          candidate.limits.maxTurns !== null &&
+          settings.agentTurnsUsed >= candidate.limits.maxTurns
+        ) {
+          yield* sql`
+            UPDATE workshop_project_settings
+            SET active_execution_status = 'paused', updated_at = ${now}
+            WHERE project_id = ${action.projectId}
+          `;
+          yield* insertInboxItem({
+            projectId: action.projectId,
+            kind: "pause_gate",
+            gateKind: "loop_limit",
+            title: `${candidate.name} turn limit reached (${candidate.limits.maxTurns})`,
+            body: `Agent "${candidate.name}" reached its configured turn limit (${candidate.limits.maxTurns}). Review progress and approve resuming.`,
+            agentId: candidate.id,
+            threadId: null,
+          });
+          return yield* loopLimitExceeded;
+        }
       }
 
       const assignedTargets = targets.filter(
