@@ -716,6 +716,7 @@ const make = Effect.gen(function* () {
       roster,
       availableAgents,
       messages,
+      rooms: [],
       sessions,
       inbox,
       spend,

@@ -403,6 +403,85 @@ export const WorkshopGroupMessage = Schema.Struct({
 });
 export type WorkshopGroupMessage = typeof WorkshopGroupMessage.Type;
 
+export const WorkshopGroupRoomStatus = Schema.Literals([
+  "idle",
+  "running",
+  "settled",
+  "bounded",
+  "paused",
+]);
+export type WorkshopGroupRoomStatus = typeof WorkshopGroupRoomStatus.Type;
+
+export const WorkshopGroupRoomRoutingMode = Schema.Literals(["everyone", "lead"]);
+export type WorkshopGroupRoomRoutingMode = typeof WorkshopGroupRoomRoutingMode.Type;
+
+export const WorkshopGroupRoomEventKind = Schema.Literals([
+  "user",
+  "member",
+  "handoff",
+  "settled",
+  "bounded",
+  "stopped",
+  "system",
+  "error",
+]);
+export type WorkshopGroupRoomEventKind = typeof WorkshopGroupRoomEventKind.Type;
+
+export const WorkshopGroupRoomMember = Schema.Struct({
+  agentId: Id,
+  slug: SkillSlug,
+  name: ShortText,
+  roleDescription: Schema.String.check(Schema.isMaxLength(512)),
+  color: WorkshopAgentColor,
+  providerInstanceId: Schema.NullOr(ProviderInstanceId),
+  model: Schema.NullOr(ShortText),
+  position: NonNegativeInt,
+  seenThroughSeq: NonNegativeInt,
+  addedAt: Schema.String,
+});
+export type WorkshopGroupRoomMember = typeof WorkshopGroupRoomMember.Type;
+
+export const WorkshopGroupRoomEvent = Schema.Struct({
+  id: Id,
+  roomId: Id,
+  seq: NonNegativeInt,
+  kind: WorkshopGroupRoomEventKind,
+  agentId: Schema.NullOr(Id),
+  agentName: Schema.NullOr(ShortText),
+  agentSlug: Schema.NullOr(SkillSlug),
+  agentColor: Schema.NullOr(WorkshopAgentColor),
+  roundIndex: Schema.NullOr(NonNegativeInt),
+  discussionId: Schema.NullOr(Id),
+  content: BoundedText,
+  askedSlugs: Schema.Array(SkillSlug),
+  askedNames: Schema.Array(ShortText),
+  reason: Schema.NullOr(ShortText),
+  relatedThreadId: Schema.NullOr(ThreadId),
+  createdAt: Schema.String,
+});
+export type WorkshopGroupRoomEvent = typeof WorkshopGroupRoomEvent.Type;
+
+export const WorkshopGroupRoom = Schema.Struct({
+  id: Id,
+  projectId: ProjectId,
+  name: ShortText,
+  purpose: Schema.String.check(Schema.isMaxLength(512)),
+  notes: MediumText,
+  routingMode: WorkshopGroupRoomRoutingMode,
+  leadAgentId: Schema.NullOr(Id),
+  status: WorkshopGroupRoomStatus,
+  activeAgentId: Schema.NullOr(Id),
+  activeAgentName: Schema.NullOr(ShortText),
+  activeRound: NonNegativeInt,
+  activeDiscussionId: Schema.NullOr(Id),
+  continueGrants: NonNegativeInt,
+  members: Schema.Array(WorkshopGroupRoomMember),
+  events: Schema.Array(WorkshopGroupRoomEvent),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+export type WorkshopGroupRoom = typeof WorkshopGroupRoom.Type;
+
 export const WorkshopInboxItemKind = Schema.Literals(["takeaway", "subagent_output", "pause_gate"]);
 export type WorkshopInboxItemKind = typeof WorkshopInboxItemKind.Type;
 
@@ -485,6 +564,7 @@ export const WorkshopFactoryV2State = Schema.Struct({
   roster: Schema.Array(WorkshopAgentProfile),
   availableAgents: Schema.Array(WorkshopAgentProfile),
   messages: Schema.Array(WorkshopGroupMessage),
+  rooms: Schema.Array(WorkshopGroupRoom),
   sessions: Schema.Array(WorkshopAgentSessionRecord),
   inbox: Schema.Array(WorkshopInboxItem),
   spend: WorkshopSpendSummary,
@@ -567,6 +647,53 @@ const WorkshopFactoryV2Action = Schema.Union([
     type: Schema.Literal("resumeExecution"),
     projectId: ProjectId,
   }),
+  Schema.Struct({
+    type: Schema.Literal("createGroupRoom"),
+    projectId: ProjectId,
+    name: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+    memberAgentIds: Schema.Array(Id).check(Schema.isMinLength(2), Schema.isMaxLength(6)),
+    purpose: Schema.optional(Schema.String.check(Schema.isMaxLength(512))),
+    notes: Schema.optional(MediumText),
+    routingMode: Schema.optional(WorkshopGroupRoomRoutingMode),
+    leadAgentId: Schema.optional(Schema.NullOr(Id)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("updateGroupRoomMembers"),
+    projectId: ProjectId,
+    roomId: Id,
+    memberAgentIds: Schema.Array(Id).check(Schema.isMinLength(2), Schema.isMaxLength(6)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("updateGroupRoomSettings"),
+    projectId: ProjectId,
+    roomId: Id,
+    name: Schema.optional(ShortText),
+    purpose: Schema.optional(Schema.String.check(Schema.isMaxLength(512))),
+    notes: Schema.optional(MediumText),
+    routingMode: Schema.optional(WorkshopGroupRoomRoutingMode),
+    leadAgentId: Schema.optional(Schema.NullOr(Id)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("deleteGroupRoom"),
+    projectId: ProjectId,
+    roomId: Id,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("sendRoomMessage"),
+    projectId: ProjectId,
+    roomId: Id,
+    content: BoundedText,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("stopRoomDiscussion"),
+    projectId: ProjectId,
+    roomId: Id,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("continueRoomDiscussion"),
+    projectId: ProjectId,
+    roomId: Id,
+  }),
 ]);
 export type WorkshopFactoryV2Action = typeof WorkshopFactoryV2Action.Type;
 
@@ -594,6 +721,9 @@ export class WorkshopFactoryV2Error extends Schema.TaggedError<WorkshopFactoryV2
       "budgetExceeded",
       "loopLimitExceeded",
       "gitError",
+      "roomNotFound",
+      "roomBusy",
+      "invalidRoomMembers",
     ]),
   },
 ) {}
