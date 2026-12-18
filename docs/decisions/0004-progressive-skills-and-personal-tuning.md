@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Partially superseded by [ADR-006](0006-hermes-agent-profile-model-and-unified-direct-chat.md) (progressive-disclosure `SKILL.md` frontmatter indexing remains accepted; personal tuning sessions are unified into 1-on-1 `Chat with agent`)
 
 ## Date
 
