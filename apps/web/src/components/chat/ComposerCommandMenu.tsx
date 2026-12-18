@@ -14,6 +14,7 @@ import {
   type ScopedThreadRef,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
+  type WorkshopAgentColor,
 } from "@t3tools/contracts";
 import {
   BlocksIcon,
@@ -37,6 +38,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
+import { AGENT_COLOR_DOT_CLASS } from "../factory/agentColors";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
 export type ComposerCommandItem =
@@ -103,6 +105,14 @@ export type ComposerCommandItem =
       providerDisplayName: string;
       acpRegistryAgentId: string | undefined;
       acpRegistryIconUrl: string | undefined;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "agent";
+      agentSlug: string;
+      agentColor: WorkshopAgentColor;
       label: string;
       description: string;
     };
@@ -270,13 +280,17 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   ? gt`Searching workspace skills...`
                   : props.triggerKind === "pull-request"
                     ? gt`Finding pull request...`
-                    : gt`Searching workspace files...`
+                    : props.triggerKind === "agent"
+                      ? gt`Loading agents...`
+                      : gt`Searching workspace files...`
                 : (props.emptyStateText ??
                   (props.triggerKind === "skill"
                     ? gt`No skills found. Try / to browse provider commands.`
-                    : props.triggerKind === "path"
-                      ? gt`No matching files or folders.`
-                      : gt`No matching command.`))}
+                    : props.triggerKind === "agent"
+                      ? gt`No matching agents.`
+                      : props.triggerKind === "path"
+                        ? gt`No matching files or folders.`
+                        : gt`No matching command.`))}
             </p>
           </div>
         )}
@@ -368,6 +382,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           iconClassName="size-4"
         />
       ) : null}
+      {props.item.type === "agent" ? (
+        <span
+          aria-hidden="true"
+          className={`size-2.5 shrink-0 rounded-full ${AGENT_COLOR_DOT_CLASS[props.item.agentColor]}`}
+        />
+      ) : null}
       {pullRequestPresentation ? (
         <pullRequestPresentation.Icon
           role="img"
@@ -421,6 +441,7 @@ const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   "pull-request": msg("Pull requests"),
   "slash-command": msg("Commands"),
   skill: msg("Skills"),
+  agent: msg("Agents"),
 };
 
 const SKILL_SOURCE_ICON_BY_KIND: Record<ProviderSkillSourceKind, LucideIcon> = {

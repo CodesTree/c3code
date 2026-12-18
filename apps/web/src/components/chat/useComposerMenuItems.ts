@@ -9,7 +9,7 @@ import {
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { useAtomValue } from "@effect/atom-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import type {
   EnvironmentId,
   ProjectId,
@@ -19,6 +19,7 @@ import type {
   ServerProvider,
   ThreadId,
   ThreadPullRequestLink,
+  WorkshopAgentProfile,
 } from "@t3tools/contracts";
 import {
   composerPullRequestsFromLinks,
@@ -46,6 +47,8 @@ import {
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
+import { serverEnvironment } from "~/state/server";
+import { useAtomCommand } from "~/state/use-atom-command";
 import {
   matchesPullRequestQuery,
   rankPullRequestMatches,
@@ -91,6 +94,7 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
+  workshopAgentsEnabled = false,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -115,6 +119,7 @@ export function useComposerMenuItems({
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
+  readonly workshopAgentsEnabled?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -134,6 +139,43 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
+  const isAgentTrigger = workshopAgentsEnabled && composerTriggerKind === "agent";
+  const sendWorkshopAgents = useAtomCommand(serverEnvironment.workshopAgents, {
+    reportFailure: false,
+  });
+  const [agentCatalog, setAgentCatalog] = useState<{
+    readonly key: string;
+    readonly agents: readonly WorkshopAgentProfile[];
+  } | null>(null);
+  const agentCatalogKey = `${environmentId}:${pullRequestProjectId ?? ""}`;
+  const loadWorkshopAgents = useEffectEvent(() =>
+    sendWorkshopAgents({
+      environmentId,
+      input: { action: { type: "list", projectId: pullRequestProjectId } },
+    }),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetches configured Workshop agents on demand only when the user opens the `&` summon picker.
+  useEffect(() => {
+    if (!isAgentTrigger) return;
+    let active = true;
+    void loadWorkshopAgents().then((result) => {
+      if (!active) return;
+      if (result._tag === "Success") {
+        setAgentCatalog({
+          key: agentCatalogKey,
+          agents: result.value.agents,
+        });
+      } else {
+        setAgentCatalog({
+          key: agentCatalogKey,
+          agents: [],
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isAgentTrigger, agentCatalogKey]);
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
@@ -435,10 +477,33 @@ export function useComposerMenuItems({
             : `${pullRequest.repository} · ${pullRequest.title}`,
       }));
     }
+    if (composerTrigger.kind === "agent" && workshopAgentsEnabled) {
+      const q = composerTrigger.query.trim().toLowerCase();
+      const loadedAgents = agentCatalog?.key === agentCatalogKey ? agentCatalog.agents : [];
+      return loadedAgents
+        .filter((agent) => {
+          if (!agent.isActive) return false;
+          if (!q) return true;
+          return (
+            agent.slug.toLowerCase().includes(q) ||
+            agent.name.toLowerCase().includes(q) ||
+            agent.roleDescription.toLowerCase().includes(q)
+          );
+        })
+        .map((agent) => ({
+          id: `agent:${agent.id}`,
+          type: "agent" as const,
+          agentSlug: agent.slug,
+          agentColor: agent.color,
+          label: `&${agent.slug}`,
+          description: `${agent.name} · ${agent.roleDescription}`,
+        }));
+    }
     return [];
   })();
   const isLoading =
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (isAgentTrigger && (agentCatalog === null || agentCatalog.key !== agentCatalogKey)) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&
@@ -449,6 +514,9 @@ export function useComposerMenuItems({
         pullRequestTriggerNumber !== debouncedPullRequestNumber ||
         exactPullRequestLookup.isPending));
   const emptyState = (() => {
+    if (composerTriggerKind === "agent") {
+      return gt`No matching agents configured.`;
+    }
     if (composerTriggerKind === "skill") {
       return gt`No skills found. Try / to browse provider commands.`;
     }

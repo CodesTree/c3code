@@ -10,6 +10,7 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import {
+  detectComposerAgentTrigger,
   detectComposerPullRequestTrigger,
   detectComposerPathTrigger,
   detectComposerSkillTrigger,
@@ -26,7 +27,7 @@ import {
   type ShortcutMatchContext,
 } from "./keybindings";
 
-export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
+export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill" | "agent";
 export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
@@ -282,7 +283,11 @@ export function collapseExpandedComposerCursor(
   return collapsedCursor;
 }
 
-export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
+export function detectComposerTrigger(
+  text: string,
+  cursorInput: number,
+  options?: { readonly includeAgentTrigger?: boolean },
+): ComposerTrigger | null {
   const cursor = clampCursor(text, cursorInput);
   const tokenStart = tokenStartForCursor(text, cursor);
   const token = text.slice(tokenStart, cursor);
@@ -299,6 +304,10 @@ export function detectComposerTrigger(text: string, cursorInput: number): Compos
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
+  if (options?.includeAgentTrigger) {
+    const agentTrigger = detectComposerAgentTrigger(token, tokenStart, cursor);
+    if (agentTrigger) return agentTrigger;
+  }
   return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
@@ -315,6 +324,7 @@ export function pastedPathQueryLength(
 export function composerStateAtPromptEnd(
   text: string,
   literalText = false,
+  options?: { readonly includeAgentTrigger?: boolean },
 ): {
   cursor: number;
   trigger: ComposerTrigger | null;
@@ -324,7 +334,7 @@ export function composerStateAtPromptEnd(
     cursor,
     trigger: literalText
       ? null
-      : detectComposerTrigger(text, expandCollapsedComposerCursor(text, cursor)),
+      : detectComposerTrigger(text, expandCollapsedComposerCursor(text, cursor), options),
   };
 }
 

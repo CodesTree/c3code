@@ -464,6 +464,7 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
 it.live("a load that cannot find a helper counts it among the files it imports", () =>
   Effect.gen(function* () {
     const { at, fileSystem } = yield* setup();
+    const helper = (yield* Path.Path).join("helpers", "value.ts");
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     yield* fileSystem.writeFileString(
       at("demo.ts"),
@@ -507,12 +508,7 @@ it.live("a load that cannot find a helper counts it among the files it imports",
     );
     assert.equal(
       stdout.trim(),
-      JSON.stringify([
-        "WorkflowDefinitionsLoadError",
-        ["helpers/value.ts"],
-        ["helpers/value.ts"],
-        1,
-      ]),
+      JSON.stringify(["WorkflowDefinitionsLoadError", [helper], [helper], 1]),
       stderr,
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

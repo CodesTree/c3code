@@ -50,6 +50,8 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as WorkshopAgentSummons from "../workshop/WorkshopAgentSummons.ts";
+import * as WorkshopSessionGraph from "../workshop/WorkshopSessionGraph.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -457,6 +459,7 @@ export const layer: Layer.Layer<
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | TaskFolders.TaskFolders
   | ThreadWorktreeRestore
+  | WorkshopSessionGraph.WorkshopSessionGraph
 > = Layer.effect(
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
@@ -480,6 +483,10 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const workshopSessionGraph = yield* WorkshopSessionGraph.WorkshopSessionGraph;
+    const workshopAgentSummons = yield* Effect.serviceOption(
+      WorkshopAgentSummons.WorkshopAgentSummons,
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1808,6 +1815,19 @@ export const layer: Layer.Layer<
       ]
         .filter((part) => part !== "")
         .join("\n\n");
+      const linkedGraphContext = slashCommand
+        ? ""
+        : yield* WorkshopSessionGraph.forProvider(workshopSessionGraph, projection.thread.id);
+      const summonedAgentContext = slashCommand
+        ? ""
+        : yield* WorkshopAgentSummons.forProvider(workshopAgentSummons, {
+            threadId: projection.thread.id,
+            projectId: projection.thread.projectId,
+            text: userText,
+          });
+      const linkedContext = [linkedGraphContext, summonedAgentContext]
+        .filter((part) => part !== "")
+        .join("\n\n");
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
@@ -1960,7 +1980,9 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              userText: [restartNote, linkedContext, userText]
+                .filter((part) => part !== "")
+                .join("\n\n"),
               attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -3025,7 +3047,9 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const linkedSessionsContext =
+            compact || slashCommand || (turnInput.resume && userText === "") ? "" : linkedContext;
+          const context = [delivery.context, sideChatContext, restartNote, linkedSessionsContext]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

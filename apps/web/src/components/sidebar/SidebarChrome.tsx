@@ -1,11 +1,18 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  FactoryIcon,
+  SettingsIcon,
+  WorkflowIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useClientSettings, useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
@@ -17,7 +24,6 @@ import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
@@ -175,7 +181,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt`T3 Code home`}
+      aria-label={gt`C3 Code home`}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -190,7 +196,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
-      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
+      <span className="font-bold">{"C3"}</span>
       <span
         className={cn(
           "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
@@ -201,6 +207,110 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
         {"Code"}
       </span>
     </span>
+  );
+}
+
+export function SidebarSessionGraph() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const navigateToMainApp = useNavigateToMainApp();
+  const enabled = useClientSettings(
+    (settings) =>
+      settings.labsWarningAccepted && settings.workshopEnabled && settings.sessionGraphEnabled,
+  );
+  const active = useLocation({ select: (location) => location.pathname === "/session-graph" });
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  if (!enabled) return null;
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          type="button"
+          isActive={active}
+          aria-pressed={active}
+          tooltip={gt`Session graph`}
+          onClick={() => {
+            if (isMobile) setOpenMobile(false);
+            if (active) {
+              void navigateToMainApp();
+              return;
+            }
+            void navigate({ to: "/session-graph" });
+          }}
+        >
+          <WorkflowIcon />
+          <span className="min-w-0 flex-1 truncate">{gt`Session graph`}</span>
+          <span
+            aria-hidden="true"
+            className={cn(
+              "ml-auto inline-flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 transition-colors group-data-[collapsible=icon]:hidden",
+              active
+                ? "justify-end border-primary bg-primary"
+                : "justify-start border-sidebar-border bg-sidebar-control-surface",
+            )}
+          >
+            <span
+              className={cn(
+                "size-2.5 rounded-full transition-colors",
+                active ? "bg-primary-foreground" : "bg-sidebar-muted-foreground/70",
+              )}
+            />
+          </span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
+export function SidebarFactory() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const navigateToMainApp = useNavigateToMainApp();
+  const enabled = useClientSettings(
+    (settings) =>
+      settings.labsWarningAccepted && settings.workshopEnabled && settings.workshopFactoryEnabled,
+  );
+  const active = useLocation({ select: (location) => location.pathname === "/factory" });
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  if (!enabled) return null;
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          type="button"
+          isActive={active}
+          aria-pressed={active}
+          tooltip={gt`Software factory`}
+          onClick={() => {
+            if (isMobile) setOpenMobile(false);
+            if (active) {
+              void navigateToMainApp();
+              return;
+            }
+            void navigate({ to: "/factory" });
+          }}
+        >
+          <FactoryIcon />
+          <span className="min-w-0 flex-1 truncate">{gt`Software factory`}</span>
+          <span
+            aria-hidden="true"
+            className={cn(
+              "ml-auto inline-flex h-4 w-7 shrink-0 items-center rounded-full border p-0.5 transition-colors group-data-[collapsible=icon]:hidden",
+              active
+                ? "justify-end border-primary bg-primary"
+                : "justify-start border-sidebar-border bg-sidebar-control-surface",
+            )}
+          >
+            <span
+              className={cn(
+                "size-2.5 rounded-full transition-colors",
+                active ? "bg-primary-foreground" : "bg-sidebar-muted-foreground/70",
+              )}
+            />
+          </span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
   );
 }
 

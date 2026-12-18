@@ -4,7 +4,9 @@ import { unified } from "unified";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  detectComposerAgentTrigger,
   detectComposerTrigger,
+  parseAgentSummons,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
@@ -203,5 +205,37 @@ describe("parseSideChatCommand", () => {
     expect(parseSideChatCommand("/btw \n\n  retries: 3\n  timeout: 30")).toEqual({
       prompt: "  retries: 3\n  timeout: 30",
     });
+  });
+});
+
+describe("detectComposerAgentTrigger & parseAgentSummons", () => {
+  it("detects &agent tokens and ignores shell &&, query params, and numeric tokens", () => {
+    expect(detectComposerAgentTrigger("&", 0, 1)).toEqual({
+      kind: "agent",
+      query: "",
+      rangeStart: 0,
+      rangeEnd: 1,
+    });
+    expect(detectComposerAgentTrigger("&backend-builder", 4, 20)).toEqual({
+      kind: "agent",
+      query: "backend-builder",
+      rangeStart: 4,
+      rangeEnd: 20,
+    });
+    expect(detectComposerAgentTrigger("&&", 0, 2)).toBeNull();
+    expect(detectComposerAgentTrigger("a=1&b=2", 0, 7)).toBeNull();
+    expect(detectComposerAgentTrigger("&10", 0, 3)).toBeNull();
+  });
+
+  it("extracts unique &slug summons while ignoring prose &, &&, HTML entities, URLs, and code blocks", () => {
+    const prompt = [
+      "Please ask &backend-builder & &Code-Simplifier to check A & B && run https://x.test?a=1&foo=2 and &amp;.",
+      "Ignore `&inline-ignored` and:",
+      "```ts",
+      "// &fenced-ignored",
+      "```",
+      "Ping &backend-builder again!",
+    ].join("\n");
+    expect(parseAgentSummons(prompt)).toEqual(["backend-builder", "code-simplifier"]);
   });
 });

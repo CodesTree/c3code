@@ -377,3 +377,22 @@ describe("assistant citation cursor offsets", () => {
     expect(clampCollapsedComposerCursor(text, Number.POSITIVE_INFINITY)).toBe(collapsedLength);
   });
 });
+
+describe("detectComposerTrigger &agent gating", () => {
+  it("detects &agent only when includeAgentTrigger is enabled while preserving @ for files", () => {
+    expect(detectComposerTrigger("Ask &fore", 9)).toBeNull();
+    expect(detectComposerTrigger("Ask &fore", 9, { includeAgentTrigger: true })).toEqual({
+      kind: "agent",
+      query: "fore",
+      rangeStart: 4,
+      rangeEnd: 9,
+    });
+    expect(detectComposerTrigger("Open @src/app", 13, { includeAgentTrigger: true })).toEqual({
+      kind: "path",
+      query: "src/app",
+      rangeStart: 5,
+      rangeEnd: 13,
+    });
+    expect(detectComposerTrigger("Run cmd1 &&", 11, { includeAgentTrigger: true })).toBeNull();
+  });
+});

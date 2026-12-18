@@ -473,6 +473,17 @@ import {
   WorkflowRunsSubscribeInput,
 } from "./workflow.ts";
 import {
+  WorkshopAgentsError,
+  WorkshopAgentsRequest,
+  WorkshopAgentsResult,
+  WorkshopError,
+  WorkshopFactoryV2Error,
+  WorkshopFactoryV2Request,
+  WorkshopFactoryV2Result,
+  WorkshopSessionGraphRequest,
+  WorkshopSessionGraphResult,
+} from "./workshop.ts";
+import {
   ScheduledTaskDeleteInput,
   ScheduledTaskDeleteResult,
   ScheduledTaskError,
@@ -684,6 +695,9 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
+  workshopAgents: "workshop.agents",
+  workshopTransfer: "workshop.transfer",
+  workshopFactory: "workshop.factory",
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
   workflowsGet: "workflows.get",
@@ -2553,6 +2567,24 @@ const WsSubscribeServerLifecycleRpc = Rpc.make(WS_METHODS.subscribeServerLifecyc
   stream: true,
 });
 
+const WsWorkshopAgentsRpc = Rpc.make(WS_METHODS.workshopAgents, {
+  payload: WorkshopAgentsRequest,
+  success: WorkshopAgentsResult,
+  error: Schema.Union([WorkshopAgentsError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkshopTransferRpc = Rpc.make(WS_METHODS.workshopTransfer, {
+  payload: WorkshopSessionGraphRequest,
+  success: WorkshopSessionGraphResult,
+  error: Schema.Union([WorkshopError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkshopFactoryRpc = Rpc.make(WS_METHODS.workshopFactory, {
+  payload: WorkshopFactoryV2Request,
+  success: WorkshopFactoryV2Result,
+  error: Schema.Union([WorkshopFactoryV2Error, EnvironmentAuthorizationError]),
+});
+
 const WsWorkflowsSubscribeRpc = Rpc.make(WS_METHODS.workflowsSubscribe, {
   payload: WorkflowRunsSubscribeInput,
   success: WorkflowRunsUpdate,
@@ -2798,6 +2830,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,
+  WsWorkshopAgentsRpc,
+  WsWorkshopTransferRpc,
+  WsWorkshopFactoryRpc,
   WsWorkflowsAboutRpc,
   WsWorkflowsAnswerRpc,
   WsWorkflowsResumeRpc,

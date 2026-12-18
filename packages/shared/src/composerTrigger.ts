@@ -159,6 +159,46 @@ export function detectComposerPathTrigger(token: string, tokenStart: number, cur
   };
 }
 
+// `&agent` trigger starts at token start or after full-width punctuation; ignores `&&`, query params, and numeric tokens.
+const AGENT_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))&([a-zA-Z0-9_-]*)$`,
+  "u",
+);
+const NUMERIC_APPROX_QUERY = /^[0-9][0-9.,_]*$/u;
+
+export function detectComposerAgentTrigger(token: string, tokenStart: number, cursor: number) {
+  const match = AGENT_TRIGGER_PATTERN.exec(token);
+  if (!match) return null;
+  const query = match[1] ?? "";
+  if (query.length > 0 && NUMERIC_APPROX_QUERY.test(query)) return null;
+  return {
+    kind: "agent" as const,
+    query,
+    rangeStart: tokenStart + match.index,
+    rangeEnd: cursor,
+  };
+}
+
+const FENCED_CODE_BLOCK = /(?:```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/gu;
+// Trailing boundary intentionally omits `;` and `=` so HTML entities (`&amp;`) and query params (`&foo=bar`) never match.
+const AGENT_SUMMON_PATTERN =
+  /(?:^|[\s([{"'.,;!?，。！？])&([a-z][a-z0-9_-]{0,63})(?=$|[\s)\]}"'.,:!?，。！？])/giu;
+
+/** Extracts unique lowercased `&agent-slug` summons outside code blocks and inline code. */
+export function parseAgentSummons(text: string): ReadonlyArray<string> {
+  if (!text.includes("&")) return [];
+  const stripped = text.replace(FENCED_CODE_BLOCK, " ");
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const match of stripped.matchAll(AGENT_SUMMON_PATTERN)) {
+    const slug = match[1]?.toLowerCase();
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    ordered.push(slug);
+  }
+  return ordered;
+}
+
 export function detectComposerTrigger(
   text: string,
   cursorInput: number,

@@ -14,6 +14,7 @@ import {
   BearerConnectionTarget,
   ConnectionBlockedError,
   ConnectionTransientError,
+  PrimaryConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
   type PreparedConnection,
@@ -288,7 +289,7 @@ describe("ConnectionDriver", () => {
     );
   });
 
-  describe("direct-header bearer handshake diagnosis", () => {
+  describe("direct handshake diagnosis", () => {
     const environmentId = EnvironmentId.make("environment-1");
     const target = new BearerConnectionTarget({
       environmentId,
@@ -309,6 +310,7 @@ describe("ConnectionDriver", () => {
     });
 
     const makeDriverLayer = (input: {
+      readonly cookie?: boolean;
       readonly socketHeaders?: Readonly<Record<string, string>>;
       readonly fetchResponse: () => Promise<Response>;
     }) => {
@@ -319,8 +321,15 @@ describe("ConnectionDriver", () => {
         httpBaseUrl: "https://host.example.test",
         socketUrl: "wss://host.example.test/ws",
         ...(input.socketHeaders ? { socketHeaders: input.socketHeaders } : {}),
-        httpAuthorization: { _tag: "Bearer", token: "legacy-bearer-token" },
-        target,
+        httpAuthorization: input.cookie ? null : { _tag: "Bearer", token: "legacy-bearer-token" },
+        target: input.cookie
+          ? new PrimaryConnectionTarget({
+              environmentId,
+              label: "Mac mini",
+              httpBaseUrl: "https://host.example.test",
+              wsBaseUrl: "wss://host.example.test",
+            })
+          : target,
       };
       const layer = ConnectionDriver.layer.pipe(
         Layer.provide(
@@ -346,7 +355,9 @@ describe("ConnectionDriver", () => {
             }),
             FetchHttpClient.layer.pipe(
               Layer.provide(
-                Layer.succeed(FetchHttpClient.Fetch, (url) => {
+                Layer.succeed(FetchHttpClient.Fetch, (url, init) => {
+                  if (input.cookie)
+                    expect(new Headers(init?.headers).has("authorization")).toBe(false);
                   fetchCalls.push(String(url));
                   return input.fetchResponse();
                 }),
@@ -359,14 +370,28 @@ describe("ConnectionDriver", () => {
     };
 
     it.effect.each([
-      { credentialFailureReason: "session_expired", expectedCause: "session_expired" },
-      { credentialFailureReason: "session_revoked", expectedCause: "session_revoked" },
+      {
+        cookie: false,
+        credentialFailureReason: "session_expired",
+        expectedCause: "session_expired",
+      },
+      {
+        cookie: false,
+        credentialFailureReason: "session_revoked",
+        expectedCause: "session_revoked",
+      },
+      {
+        cookie: true,
+        credentialFailureReason: "session_revoked",
+        expectedCause: "session_revoked",
+      },
     ] as const)(
-      "probes /api/auth/websocket-ticket/rpc on direct-header bearer handshake failure ($credentialFailureReason)",
-      ({ credentialFailureReason, expectedCause }) =>
+      "probes /api/auth/websocket-ticket/rpc on direct handshake failure ($credentialFailureReason, cookie=$cookie)",
+      ({ cookie, credentialFailureReason, expectedCause }) =>
         Effect.gen(function* () {
           const { layer, fetchCalls } = makeDriverLayer({
-            socketHeaders: { authorization: "Bearer legacy-bearer-token" },
+            cookie,
+            ...(cookie ? {} : { socketHeaders: { authorization: "Bearer legacy-bearer-token" } }),
             fetchResponse: () =>
               Promise.resolve(
                 Response.json(

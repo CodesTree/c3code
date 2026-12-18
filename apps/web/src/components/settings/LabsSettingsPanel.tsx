@@ -124,6 +124,7 @@ function LabsSettings() {
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
+        <WorkshopRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <BackgroundCompactionRow />
@@ -295,6 +296,58 @@ function GuestLinksRow() {
         />
       }
     />
+  );
+}
+
+function WorkshopRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("workshop")}
+      devicePreference
+      description={gt`Enable Workshop features on this device.`}
+      control={
+        <Switch
+          checked={settings.workshopEnabled}
+          onCheckedChange={(workshopEnabled) => updateSettings({ workshopEnabled })}
+          aria-label={gt`Workshop`}
+        />
+      }
+    >
+      {settings.workshopEnabled ? (
+        <>
+          <SettingsRow
+            title={gt`Session graph`}
+            devicePreference
+            description={gt`View an auto-wired live map of Factory and everyday coding sessions across projects.`}
+            control={
+              <Switch
+                checked={settings.sessionGraphEnabled}
+                onCheckedChange={(sessionGraphEnabled) => updateSettings({ sessionGraphEnabled })}
+                aria-label={gt`Session graph`}
+              />
+            }
+          />
+          <SettingsRow
+            title={gt`Software factory`}
+            devicePreference
+            description={gt`Manage reusable agent profiles, coordinate in a Foreman-led Group Chat, and track sessions, spend, and pause gates per project.`}
+            control={
+              <Switch
+                checked={settings.workshopFactoryEnabled}
+                onCheckedChange={(workshopFactoryEnabled) =>
+                  updateSettings({ workshopFactoryEnabled })
+                }
+                aria-label={gt`Software factory`}
+              />
+            }
+          />
+        </>
+      ) : null}
+    </SettingsRow>
   );
 }
 

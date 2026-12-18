@@ -1,0 +1,480 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  WorkshopAgentsAction,
+  WorkshopFactoryV2Action,
+  WorkshopFactoryV2State,
+} from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import * as Cause from "effect/Cause";
+import { useGT } from "gt-react";
+import { ArrowUpRightIcon, NetworkIcon, XIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useState } from "react";
+
+import { isElectron } from "~/env";
+import { useClientSettings } from "../hooks/useSettings";
+import { useProjects } from "../state/entities";
+import { useConnectedEnvironmentIds } from "../state/environments";
+import { serverEnvironment } from "../state/server";
+import { useAtomCommand } from "../state/use-atom-command";
+import { buildThreadRouteParams } from "../threadRoutes";
+import { FactoryAgentsTab } from "./factory/FactoryAgentsTab";
+import { FactoryDashboardTab } from "./factory/FactoryDashboardTab";
+import { FactoryGroupChatTab } from "./factory/FactoryGroupChatTab";
+import { graphKey } from "./sessionGraph";
+import { Button } from "./ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+import { SidebarInset, SidebarTrigger } from "./ui/sidebar";
+import WorkflowThreadPane from "./workflows/WorkflowThreadPane";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
+
+type FactoryTab = "dashboard" | "group_chat" | "agents";
+
+const FACTORY_PROJECT_STORAGE_KEY = "t3code:workshop:selectedProjectKey";
+
+function readStoredProjectKey(): string {
+  try {
+    return window.sessionStorage.getItem(FACTORY_PROJECT_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredProjectKey(key: string) {
+  try {
+    window.sessionStorage.setItem(FACTORY_PROJECT_STORAGE_KEY, key);
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+export default function FactoryPage() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const connectedIds = useConnectedEnvironmentIds();
+  const connected = new Set(connectedIds);
+  const projectList = useProjects().filter((project) => connected.has(project.environmentId));
+  const sessionGraphEnabled = useClientSettings(
+    (settings) =>
+      settings.labsWarningAccepted && settings.workshopEnabled && settings.sessionGraphEnabled,
+  );
+
+  const projectOptions = projectList.map((project) => ({
+    key: graphKey(project.environmentId, project.id),
+    environmentId: project.environmentId,
+    projectId: project.id,
+    label: connected.size > 1 ? `${project.title} · ${project.environmentId}` : project.title,
+  }));
+
+  const [selectedProjectKey, setSelectedProjectKey] = useState(
+    () => readStoredProjectKey() || (projectOptions[0]?.key ?? ""),
+  );
+  const activeProject =
+    projectOptions.find((option) => option.key === selectedProjectKey) ?? projectOptions[0] ?? null;
+  const activeEnvId: EnvironmentId = activeProject?.environmentId ?? ("" as EnvironmentId);
+  const activeProjectId: ProjectId | null = activeProject?.projectId ?? null;
+
+  const [tab, setTab] = useState<FactoryTab>("group_chat");
+  const [state, setState] = useState<WorkshopFactoryV2State | null>(null);
+  const [inspectThreadId, setInspectThreadId] = useState<ThreadId | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [errorBanner, setErrorBanner] = useState<{
+    readonly reason: string;
+    readonly message: string;
+  } | null>(null);
+
+  const allowed = useAtomValue(serverEnvironment.workshopFactory.permissionAtom(activeEnvId));
+  const sendFactory = useAtomCommand(serverEnvironment.workshopFactory, { reportFailure: false });
+  const sendAgents = useAtomCommand(serverEnvironment.workshopAgents, { reportFailure: false });
+
+  function errorLabel(reason: string): string {
+    switch (reason) {
+      case "agentModelUnassigned":
+        return gt`Assign a provider and model to the agent before starting.`;
+      case "providerUnavailable":
+        return gt`The agent's predefined provider or model is unavailable. No fallback was applied.`;
+      case "foremanCannotCode":
+        return gt`The Foreman is a pure orchestrator and cannot run direct coding sessions.`;
+      case "pausedByGate":
+        return gt`Execution is paused by an open Dashboard Inbox gate. Approve or resolve it first.`;
+      case "budgetExceeded":
+        return gt`Spend cap reached. Review the Dashboard Inbox gate to adjust limits or resume.`;
+      case "loopLimitExceeded":
+        return gt`Agent turn limit reached. Review progress in the Dashboard Inbox to resume.`;
+      case "gitError":
+        return gt`Local commit requires an isolated Git worktree branch with uncommitted changes.`;
+      case "denied":
+        return gt`Host authorization is required for Software Factory operations.`;
+      case "cannotDeleteStarter":
+        return gt`Starter agents cannot be deleted, but you can edit, deactivate, or clone them.`;
+      case "importBlocked":
+        return gt`Import source blocked: only HTTPS GitHub URLs and bounded local files are allowed.`;
+      case "importFailed":
+        return gt`Could not parse an agent profile from that source. Check SOUL.md or bundle format.`;
+      case "roomNotFound":
+        return gt`That group chat no longer exists.`;
+      case "roomBusy":
+        return gt`Wait for the active group discussion to finish or stop it first.`;
+      case "invalidRoomMembers":
+        return gt`A group chat must include between 2 and 6 active agents.`;
+      default:
+        return gt`Factory operation failed (${{ reason }}).`;
+    }
+  }
+
+  function extractFailureReason(cause: Cause.Cause<unknown>): string {
+    const squashed = Cause.squash(cause);
+    if (
+      squashed &&
+      typeof squashed === "object" &&
+      "reason" in squashed &&
+      typeof squashed.reason === "string"
+    ) {
+      return squashed.reason;
+    }
+    return "unavailable";
+  }
+
+  async function fetchProjectState(environmentId: EnvironmentId, projectId: ProjectId) {
+    const result = await sendFactory({
+      environmentId,
+      input: { action: { type: "getState", projectId } },
+    });
+    if (result._tag === "Success") {
+      return { ok: true as const, state: result.value.state };
+    }
+    const reason = extractFailureReason(result.cause);
+    return {
+      ok: false as const,
+      reason,
+      error: errorLabel(reason),
+    };
+  }
+
+  async function refreshProjectState(
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+    options?: { readonly preserveError?: boolean },
+  ) {
+    const next = await fetchProjectState(environmentId, projectId);
+    if (next.ok) {
+      setState(next.state);
+      if (!options?.preserveError) {
+        setErrorBanner(null);
+      }
+      return true;
+    }
+    setErrorBanner({ reason: next.reason, message: next.error });
+    return false;
+  }
+
+  const projectReloadKey = activeProject ? activeProject.key : "";
+  const loadActiveProject = useEffectEvent(() =>
+    activeProject
+      ? fetchProjectState(activeProject.environmentId, activeProject.projectId)
+      : Promise.resolve(null),
+  );
+
+  const hasRunningRoom = state?.rooms.some((room) => room.status === "running") ?? false;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll host state while a Hermes group chat discussion is actively running so replies appear live.
+  useEffect(() => {
+    if (!projectReloadKey || !hasRunningRoom) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void loadActiveProject().then((next) => {
+        if (!active || !next || !next.ok) return;
+        setState(next.state);
+      });
+    }, 1200);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [projectReloadKey, hasRunningRoom]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetch the active project's Factory V2 state from the host server when switching projects.
+  useEffect(() => {
+    if (!projectReloadKey) return;
+    let active = true;
+    void loadActiveProject().then((next) => {
+      if (!active || !next) return;
+      if (next.ok) {
+        setState(next.state);
+        setErrorBanner(null);
+      } else {
+        setErrorBanner({ reason: next.reason, message: next.error });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [projectReloadKey]);
+
+  async function handleFactoryAction(action: WorkshopFactoryV2Action): Promise<boolean> {
+    if (!activeProject) return false;
+    setBusy(true);
+    setErrorBanner(null);
+    const result = await sendFactory({
+      environmentId: activeProject.environmentId,
+      input: { action },
+    });
+    setBusy(false);
+    if (result._tag === "Success") {
+      setState(result.value.state);
+      return true;
+    }
+    const reason = extractFailureReason(result.cause);
+    setErrorBanner({ reason, message: errorLabel(reason) });
+    // Keep the action's error visible while refreshing state so it does not flash and disappear.
+    await refreshProjectState(activeProject.environmentId, activeProject.projectId, {
+      preserveError: true,
+    });
+    return false;
+  }
+
+  async function handleAgentAction(action: WorkshopAgentsAction) {
+    if (!activeProject) return null;
+    setBusy(true);
+    setErrorBanner(null);
+    const result = await sendAgents({
+      environmentId: activeProject.environmentId,
+      input: { action },
+    });
+    setBusy(false);
+    if (result._tag === "Success") {
+      if (action.type !== "previewImport" && action.type !== "exportAgent") {
+        await refreshProjectState(activeProject.environmentId, activeProject.projectId);
+      }
+      return {
+        agent: result.value.agent,
+        skill: result.value.skill,
+        tuningThreadId: result.value.tuningThreadId,
+        directThreadId: result.value.directThreadId,
+        importPreview: result.value.importPreview,
+        exportedBundle: result.value.exportedBundle,
+      };
+    }
+    const reason = extractFailureReason(result.cause);
+    setErrorBanner({ reason, message: errorLabel(reason) });
+    return null;
+  }
+
+  function handleOpenNativeThread(threadId: ThreadId) {
+    if (!activeProject) return;
+    const ref = scopeThreadRef(activeProject.environmentId, threadId);
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(ref),
+    });
+  }
+
+  const openGateCount =
+    state?.inbox.filter((item) => item.kind === "pause_gate" && item.status === "open").length ?? 0;
+
+  const inspectRef =
+    activeProject && inspectThreadId
+      ? scopeThreadRef(activeProject.environmentId, inspectThreadId)
+      : null;
+
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+      <WorkspacePageHeader electron={isElectron} className="border-b">
+        <SidebarTrigger />
+        <h1 className="text-sm font-medium">{gt`Software factory`}</h1>
+        {activeProject && (
+          <div className="w-52">
+            <Select
+              value={activeProject.key}
+              onValueChange={(value) => {
+                if (!value) return;
+                setSelectedProjectKey(value);
+                writeStoredProjectKey(value);
+                setInspectThreadId(null);
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Project`}>
+                <SelectValue>{activeProject.label}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {projectOptions.map((option) => (
+                  <SelectItem key={option.key} value={option.key}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+        )}
+        <div className="ml-auto flex items-center gap-1.5">
+          {sessionGraphEnabled && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => void navigate({ to: "/session-graph" })}
+            >
+              <NetworkIcon />
+              {gt`Session graph`}
+            </Button>
+          )}
+        </div>
+      </WorkspacePageHeader>
+
+      {!activeProject || !activeProjectId ? (
+        <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
+          {gt`Open or connect a project to use Software Factory.`}
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex items-center gap-1 border-b px-4 py-1.5" role="tablist">
+            <Button
+              role="tab"
+              aria-selected={tab === "dashboard"}
+              size="xs"
+              variant={tab === "dashboard" ? "secondary" : "ghost"}
+              onClick={() => setTab("dashboard")}
+            >
+              {openGateCount > 0 ? gt`Dashboard (${{ count: openGateCount }})` : gt`Dashboard`}
+            </Button>
+            <Button
+              role="tab"
+              aria-selected={tab === "group_chat"}
+              size="xs"
+              variant={tab === "group_chat" ? "secondary" : "ghost"}
+              onClick={() => setTab("group_chat")}
+            >
+              {gt`Group Chat`}
+            </Button>
+            <Button
+              role="tab"
+              aria-selected={tab === "agents"}
+              size="xs"
+              variant={tab === "agents" ? "secondary" : "ghost"}
+              onClick={() => setTab("agents")}
+            >
+              {gt`Agents`}
+            </Button>
+          </div>
+
+          {errorBanner && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-2 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive-foreground"
+            >
+              <span className="min-w-0 flex-1">{errorBanner.message}</span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {(errorBanner.reason === "pausedByGate" ||
+                  errorBanner.reason === "budgetExceeded" ||
+                  errorBanner.reason === "loopLimitExceeded") &&
+                  tab !== "dashboard" && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setTab("dashboard");
+                      }}
+                    >
+                      {gt`Open Dashboard`}
+                    </Button>
+                  )}
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Dismiss error`}
+                  onClick={() => setErrorBanner(null)}
+                >
+                  <XIcon />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {!allowed && (
+            <div className="border-b bg-warning/10 px-4 py-2 text-xs text-warning-foreground">
+              {gt`Read-only session: host authorization is required to run Factory agents.`}
+            </div>
+          )}
+
+          <div className="flex min-h-0 flex-1">
+            <div
+              className={
+                inspectRef
+                  ? "hidden min-w-0 flex-1 flex-col lg:flex"
+                  : "flex min-w-0 flex-1 flex-col"
+              }
+            >
+              {!state ? (
+                <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
+                  {gt`Loading project workspace...`}
+                </div>
+              ) : tab === "dashboard" ? (
+                <FactoryDashboardTab
+                  projectId={activeProjectId}
+                  state={state}
+                  busy={busy || !allowed}
+                  onFactoryAction={handleFactoryAction}
+                  onInspectThread={setInspectThreadId}
+                  onOpenNativeThread={handleOpenNativeThread}
+                />
+              ) : tab === "group_chat" ? (
+                <FactoryGroupChatTab
+                  key={activeProjectId}
+                  environmentId={activeProject.environmentId}
+                  projectId={activeProjectId}
+                  state={state}
+                  busy={busy || !allowed}
+                  onFactoryAction={handleFactoryAction}
+                  onAgentAction={handleAgentAction}
+                />
+              ) : (
+                <FactoryAgentsTab
+                  environmentId={activeProject.environmentId}
+                  projectId={activeProjectId}
+                  agents={state.availableAgents}
+                  busy={busy || !allowed}
+                  onAgentAction={handleAgentAction}
+                  onInspectThread={setInspectThreadId}
+                  onOpenNativeThread={handleOpenNativeThread}
+                />
+              )}
+            </div>
+
+            {inspectRef && (
+              <section className="flex min-w-0 flex-1 flex-col border-l">
+                <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={gt`Close session preview`}
+                    onClick={() => setInspectThreadId(null)}
+                  >
+                    <XIcon />
+                  </Button>
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                    {gt`Session preview`}
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => handleOpenNativeThread(inspectRef.threadId)}
+                  >
+                    {gt`Open thread`}
+                    <ArrowUpRightIcon />
+                  </Button>
+                </div>
+                <WorkflowThreadPane
+                  key={inspectRef.threadId}
+                  viaEnvironmentId={inspectRef.environmentId}
+                  threadRef={inspectRef}
+                />
+              </section>
+            )}
+          </div>
+        </div>
+      )}
+    </SidebarInset>
+  );
+}

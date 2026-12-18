@@ -52,6 +52,9 @@ import {
   ProviderDriverKind,
   type ScheduledTaskListResult,
   WorkflowRequestError,
+  WorkshopAgentsError,
+  WorkshopError,
+  WorkshopFactoryV2Error,
   AuthSessionId,
   ClientConnectionMethod,
   ClientDeviceType,
@@ -163,6 +166,13 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as ProcessRunner from "./processRunner.ts";
+import * as WorkshopAgentsService from "./workshop/WorkshopAgentsService.ts";
+import * as WorkshopFactoryService from "./workshop/WorkshopFactoryService.ts";
+import * as WorkshopGroupRoomsService from "./workshop/WorkshopGroupRoomsService.ts";
+import * as WorkshopGroupTurnRunner from "./workshop/WorkshopGroupTurnRunner.ts";
+import * as WorkshopSessionGraph from "./workshop/WorkshopSessionGraph.ts";
+import { isWorkshopHostAuthorized } from "./workshop/workshopAuth.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -2118,6 +2128,9 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const workshopAgents = yield* WorkshopAgentsService.WorkshopAgentsService;
+      const workshopFactory = yield* WorkshopFactoryService.WorkshopFactoryService;
+      const workshopSessionGraph = yield* WorkshopSessionGraph.WorkshopSessionGraph;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -3226,6 +3239,18 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
+        [WS_METHODS.workshopAgents]: (input) =>
+          isWorkshopHostAuthorized(currentSession.subject)
+            ? workshopAgents.handle(input)
+            : Effect.fail(new WorkshopAgentsError({ reason: "denied" })),
+        [WS_METHODS.workshopTransfer]: (input) =>
+          isWorkshopHostAuthorized(currentSession.subject)
+            ? workshopSessionGraph.handle(input)
+            : Effect.fail(new WorkshopError({ reason: "denied" })),
+        [WS_METHODS.workshopFactory]: (input) =>
+          isWorkshopHostAuthorized(currentSession.subject)
+            ? workshopFactory.handle(input)
+            : Effect.fail(new WorkshopFactoryV2Error({ reason: "denied" })),
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
@@ -4819,7 +4844,12 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const workshopAgents = yield* WorkshopAgentsService.WorkshopAgentsService;
+    const workshopFactory = yield* WorkshopFactoryService.WorkshopFactoryService;
+    const workshopSessionGraph = yield* WorkshopSessionGraph.WorkshopSessionGraph;
     const sql = yield* SqlClient.SqlClient;
+    yield* workshopAgents.ensureStarterAgents.pipe(Effect.ignore);
+    yield* workshopFactory.reconcileInterruptedOnStartup.pipe(Effect.orElseSucceed(() => 0));
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4911,6 +4941,7 @@ export const layer = Layer.unwrap(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
+              Layer.provide(ProcessRunner.layer),
               Layer.provide(AcpRegistrySessions.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
               // Installs outlive the connection that started them and lock across clients.
@@ -4920,7 +4951,14 @@ export const layer = Layer.unwrap(
                   providerMaintenanceRunner,
                 ),
               ),
-              Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(NpmRelease.NpmRelease, npmRelease),
+                  Layer.succeed(WorkshopAgentsService.WorkshopAgentsService, workshopAgents),
+                  Layer.succeed(WorkshopFactoryService.WorkshopFactoryService, workshopFactory),
+                  Layer.succeed(WorkshopSessionGraph.WorkshopSessionGraph, workshopSessionGraph),
+                ),
+              ),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
@@ -4995,4 +5033,24 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide(NpmRelease.layer));
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      NpmRelease.layer,
+      WorkshopAgentsService.layer,
+      WorkshopFactoryService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            WorkshopAgentsService.layer,
+            WorkshopGroupRoomsService.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(WorkshopAgentsService.layer, WorkshopGroupTurnRunner.layer),
+              ),
+            ),
+          ),
+        ),
+      ),
+      WorkshopSessionGraph.layer,
+    ),
+  ),
+);

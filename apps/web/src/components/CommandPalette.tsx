@@ -139,6 +139,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -474,6 +475,7 @@ function OpenCommandPaletteDialog(props: {
   const messages = useMessages();
   const router = useRouter();
   const navigate = useNavigate();
+  const navigateToMainApp = useNavigateToMainApp();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
   const { environments } = useEnvironments();
@@ -595,6 +597,14 @@ function OpenCommandPaletteDialog(props: {
           project.id === activeCopyThreadOrDraft.projectId,
       )
     : undefined;
+  const graphEnabled = useClientSettings(
+    (settings) =>
+      settings.labsWarningAccepted && settings.workshopEnabled && settings.sessionGraphEnabled,
+  );
+  const factoryEnabled = useClientSettings(
+    (settings) =>
+      settings.labsWarningAccepted && settings.workshopEnabled && settings.workshopFactoryEnabled,
+  );
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -2069,6 +2079,40 @@ function OpenCommandPaletteDialog(props: {
       );
     },
   });
+
+  if (graphEnabled) {
+    actionItems.push({
+      kind: "action",
+      value: "action:session-graph",
+      searchTerms: ["workshop", "graph", "sessions", "threads"],
+      title: gt`Session graph`,
+      icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        if (pathname === "/session-graph") {
+          await navigateToMainApp();
+          return;
+        }
+        await navigate({ to: "/session-graph" });
+      },
+    });
+  }
+
+  if (factoryEnabled) {
+    actionItems.push({
+      kind: "action",
+      value: "action:software-factory",
+      searchTerms: ["workshop", "factory", "agents", "foreman", "group chat", "dashboard"],
+      title: gt`Software factory`,
+      icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        if (pathname === "/factory") {
+          await navigateToMainApp();
+          return;
+        }
+        await navigate({ to: "/factory" });
+      },
+    });
+  }
 
   if (workflowsReachable) {
     actionItems.push({

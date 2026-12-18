@@ -22,9 +22,10 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
-  environment. An involuntary disconnect keeps the registration and cached projections; explicit
-  removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
-  only to relay registrations and must never discard directly paired environments.
+  environment. A temporary disconnect retains cached projections. Confirmed session revocation
+  clears those projections but keeps the registration and drafts. Explicit removal closes the scope
+  and clears credentials, caches, and drafts. Cloud-account changes apply only to relay registrations
+  and must never discard directly paired environments.
 - The [connection layer](../../packages/client-runtime/src/connection/layer.ts) saves every
   compatible environment the T3 Connect account lists, so clients connect to all of them without
   a manual step. It never adds a T3 Connect route to an environment saved over another route. The
