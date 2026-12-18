@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Partially superseded by [ADR-009](0009-ampersand-agent-summon-prefix.md) (dual-surface summon architecture and turn injection remain accepted; prefix changed from `~` to `&`)
 
 ## Date
 

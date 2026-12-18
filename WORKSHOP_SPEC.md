@@ -28,14 +28,14 @@ The workspace has **three tabs** per project:
 | Tab            | Purpose                                                                                                                                                                                                                                                                                                                   |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Dashboard**  | Per-project overview: active/recent sessions (owning agent, live status, worktree/branch), spend & token usage, and the **Distilled Inbox** (key Group Chat takeaways, task/sub-agent outputs, and actionable pause items).                                                                                               |
-| **Group Chat** | Live conversation between the user, the Foreman, and participating project agents—paired with Hermes-style collapsible agent cards listing each agent's nested sessions (both 1-on-1 and Factory-delegated). Start simply by talking to the Foreman or summoning agents with `~agent`; steer or command anytime.          |
+| **Group Chat** | Live conversation between the user, the Foreman, and participating project agents—paired with Hermes-style collapsible agent cards listing each agent's nested sessions (both 1-on-1 and Factory-delegated). Start simply by talking to the Foreman or summoning agents with `&agent`; steer or command anytime.          |
 | **Agents**     | Manage **user-wide** and **project-specific** agent profiles in a Hermes-inspired settings view (**Who it is / How it thinks / What it can use / How it works on its own / Advanced**), click **`Chat with agent`** for unified 1-on-1 chat/tuning, expand each agent's session dropdown, and **Import / Export** agents. |
 
 ### 2.2 Human-to-Agent Interaction & Hermes-Inspired Profiles
 
 Each agent runs natively on top of C3 Code's existing coding engines and shares one consistent interaction model:
 
-- **`~agent` Summon Syntax (Everywhere):** Typing `~` opens an inline autocomplete picker of configured agents (preserving `@` for files). Works in **both** Factory Group Chat (directing or pulling a specific agent into the conversation) and **normal C3 Code chat threads** (invoking any configured agent without leaving everyday chat or cluttering the default sidebar).
+- **`&agent` Summon Syntax (Everywhere):** Typing `&` opens an inline autocomplete picker of configured agents (preserving `@` for files, `/` for commands, `$` for skills, and `#` for PRs). Works in **both** Factory Group Chat (directing or pulling a specific agent into the conversation) and **normal C3 Code chat threads** (invoking any configured agent without leaving everyday chat or cluttering the default sidebar).
 - **Hermes-Style Collapsible Agent Cards:** In the Factory UI, each agent renders as a clean collapsible card (avatar/color accent, name, session count, chevron) whose dropdown lists every session that agent opened—both direct 1-on-1 chats and Factory-delegated sessions (distinguished with a subtle badge)—with status, a concise summary of what it did, and click-to-open.
 - **Unified 1-on-1 `Chat with agent`:** Clicking **`Chat with agent`** on an agent's profile (or starting a new chat under its card) opens a normal 1-on-1 C3 Code session with that agent—no separate "tuning mode." Chat directly with it to refine its `SOUL.md`, skills, or memory _or_ assign it direct 1-on-1 tasks.
 - **Structured Agent Settings Page** (with primary **`Chat with agent`** CTA and `...` menu for Duplicate / Export / Delete):
@@ -99,7 +99,7 @@ packages/contracts/src/workshop.ts (+ clientRpcPermissions.ts)
    ▼
 apps/server (Effect services using Effect.fn)
    ├── WorkshopAgentsService      (user/project profiles, SOUL/MEMORY/SKILL.md, import/export, 1-on-1 chats, opened-session index)
-   ├── WorkshopFactoryService     (project Group Chat, ~agent routing, Foreman orchestration loop, inbox distillation, server pause gates)
+   ├── WorkshopFactoryService     (project Group Chat, &agent routing, Foreman orchestration loop, inbox distillation, server pause gates)
    ├── WorkshopSessionGraph       (auto-wired live topology over native threads + Factory links)
    └── Reused Native C3 Services:
          • ThreadLaunchService / ThreadManagementService (sessions & isolated worktrees)
@@ -198,9 +198,9 @@ Every phase leaves C3 Code working, verified, and free of legacy bloat:
 - Seed the 5 customizable starter agents (**Foreman**, **Task Evaluator / Project Manager**, **Backend Builder**, **Frontend Builder**, **Code Readability & Simplifier**).
 - Build the Hermes-inspired **Agents** tab inside `/factory`: structured settings page (**Who it is / How it thinks / What it can use / How it works on its own / Advanced**), unified **`Chat with agent`** 1-on-1 sessions, collapsible agent cards with nested opened-session dropdowns, and **Import/Export** (local folders/bundles, `.md` files, and GitHub URLs with review preview).
 
-### Phase 2 — `~agent` Summoning, Live Group Chat & Pure-Orchestrator Foreman
+### Phase 2 — `&agent` Summoning, Live Group Chat & Pure-Orchestrator Foreman
 
-- Wire `~agent` inline autocomplete & invocation in **both** Factory Group Chat and normal C3 Code chat threads (keeping `@` for files and the normal sidebar untouched).
+- Wire `&agent` inline autocomplete & invocation in **both** Factory Group Chat and normal C3 Code chat threads (keeping `@` for files and the normal sidebar untouched).
 - Per-project **Group Chat** tab paired with Hermes-style collapsible agent cards (showing each agent's 1-on-1 and Factory-delegated sessions), where users add/remove agents and talk directly to the Foreman to kick off work.
 - Foreman orchestration runtime: judges whether a goal requires multi-step coordination, consults Task Evaluator when warranted, delegates to suitable project agents (or spawns an ephemeral general sub-agent when none fits), runs coding sessions in isolated Git worktrees, routes changes through **Code Readability & Simplifier**, and tracks every opened session under its owning agent's dropdown.
 - Server-enforced pause gates (push/merge/destructive ops, spend/loop limits, product decisions, crash-recovery confirmation) with zero silent provider fallback.
@@ -223,7 +223,7 @@ Every phase leaves C3 Code working, verified, and free of legacy bloat:
 ## 7. Success Criteria
 
 1. **Zero-friction start:** Opening `/factory` for a project lets you talk directly to the Foreman in Group Chat with no upfront wizard, form fields, or complexity scorer.
-2. **Hermes-style agent manager & `~agent` summoning:** You can create, edit, import (local folder/bundle, `.md`, or GitHub URL with preview), and export user-wide and project agents via the structured profile view; chat 1-on-1 via **`Chat with agent`** for both tuning and tasks; summon any agent via `~agent` in Factory Group Chat or normal C3 Code chat; and expand any agent's collapsible card to see every session it opened and what it did.
+2. **Hermes-style agent manager & `&agent` summoning:** You can create, edit, import (local folder/bundle, `.md`, or GitHub URL with preview), and export user-wide and project agents via the structured profile view; chat 1-on-1 via **`Chat with agent`** for both tuning and tasks; summon any agent via `&agent` in Factory Group Chat or normal C3 Code chat; and expand any agent's collapsible card to see every session it opened and what it did.
 3. **Pure-orchestrator Foreman + starter roster:** All 5 starter agents exist out of the box; the Foreman never edits project code directly, delegates to suitable project agents, and spawns an ephemeral general sub-agent (reporting output to the Dashboard) when no project agent fits.
 4. **Hands-off execution with hard safety gates:** Multi-agent work runs end-to-end in isolated Git worktrees (including Code Readability & Simplifier review) without manual per-step clicks, pausing only for external/irreversible actions, spend/loop limits, product decisions, or crash recovery.
 5. **High-signal visibility:** The per-project Dashboard accurately shows session status, `UsageService`-backed spend, and distilled Group Chat/sub-agent updates; the Session Graph automatically maps collaborating Factory and normal sessions with click-to-open/steer and zero snapshot-token ceremony.
@@ -250,7 +250,7 @@ Explicitly excluded from V2 so scope stays sharp:
 
 1. **Starter agent models on first launch:** Every starter and custom agent requires the user to explicitly pick its provider/model before it can run (inline prompt on the agent/roster bar; zero silent defaults).
 2. **Task Evaluator invocation:** The Foreman judges whether a new Group Chat goal appears multi-step and consults **Task Evaluator / Project Manager** when orchestration may be warranted, keeping simple tasks fast.
-3. **`~agent` scope:** Works in both Factory Group Chat and normal C3 Code chat threads (preserving `@` for files and leaving the default sidebar untouched).
+3. **`&agent` scope:** Works in both Factory Group Chat and normal C3 Code chat threads (preserving `@` for files, `/` for commands, `$` for skills, and `#` for PRs while leaving the default sidebar untouched).
 4. **1-on-1 interaction:** Unified **`Chat with agent`** (no separate tuning mode); all 1-on-1 and Factory-delegated sessions sit nested under each agent's collapsible card.
 5. **Agent profile controls:** Keeps Hermes's C3-native sections (**Who it is / How it thinks / What it can use / How it works on its own / Advanced**, including `Actions`, `MCP servers`, `Routines`, and `Ask before acting`) and excludes external chat apps, plugins, Voice, consumer connected apps, and website logins.
 6. **Agent import/export:** Supports local folders/bundles (C3 or Hermes-style), single Markdown files, and GitHub URLs—all previewed before saving—plus export from the `...` menu.

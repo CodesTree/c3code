@@ -494,7 +494,7 @@ it.effect(
 );
 
 it.effect(
-  "routes ~agent summons in Group Chat, auto-pulls summoned agents into roster, and enforces per-agent spend caps",
+  "routes &agent summons in Group Chat, auto-pulls summoned agents into roster, and enforces per-agent spend caps",
   () => {
     const env = makeTestEnv();
     return Effect.gen(function* () {
@@ -526,12 +526,12 @@ it.effect(
       });
       const dbAgent = custom.agent!;
 
-      // Summoning ~db-architect pulls it into the project roster automatically and delegates directly to it.
+      // Summoning &db-architect pulls it into the project roster automatically and delegates directly to it.
       const summoned = yield* factory.handle({
         action: {
           type: "sendGroupMessage",
           projectId,
-          content: "~db-architect review the workshop table indexes",
+          content: "&db-architect review the workshop table indexes",
         },
       });
       assert.isTrue(summoned.state.roster.some((member) => member.id === dbAgent.id));
@@ -556,7 +556,7 @@ it.effect(
           action: {
             type: "sendGroupMessage",
             projectId,
-            content: "~db-architect run another pass",
+            content: "&db-architect run another pass",
           },
         })
         .pipe(Effect.flip);

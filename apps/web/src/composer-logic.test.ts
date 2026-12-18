@@ -378,10 +378,10 @@ describe("assistant citation cursor offsets", () => {
   });
 });
 
-describe("detectComposerTrigger ~agent gating", () => {
-  it("detects ~agent only when includeAgentTrigger is enabled while preserving @ for files", () => {
-    expect(detectComposerTrigger("Ask ~fore", 9)).toBeNull();
-    expect(detectComposerTrigger("Ask ~fore", 9, { includeAgentTrigger: true })).toEqual({
+describe("detectComposerTrigger &agent gating", () => {
+  it("detects &agent only when includeAgentTrigger is enabled while preserving @ for files", () => {
+    expect(detectComposerTrigger("Ask &fore", 9)).toBeNull();
+    expect(detectComposerTrigger("Ask &fore", 9, { includeAgentTrigger: true })).toEqual({
       kind: "agent",
       query: "fore",
       rangeStart: 4,
@@ -393,6 +393,6 @@ describe("detectComposerTrigger ~agent gating", () => {
       rangeStart: 5,
       rangeEnd: 13,
     });
-    expect(detectComposerTrigger("Check ~/config", 14, { includeAgentTrigger: true })).toBeNull();
+    expect(detectComposerTrigger("Run cmd1 &&", 11, { includeAgentTrigger: true })).toBeNull();
   });
 });

@@ -127,7 +127,7 @@ export function AgentCard({
                 )}
               </span>
               <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-                <span className="truncate font-mono">~{agent.slug}</span>
+                <span className="truncate font-mono">{`&${agent.slug}`}</span>
                 <span>·</span>
                 <span>
                   {sessions.length === 1

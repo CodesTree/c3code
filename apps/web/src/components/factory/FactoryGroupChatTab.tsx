@@ -68,7 +68,7 @@ export function FactoryGroupChatTab({
     (agent) => agent.starterKey !== "foreman" && agent.isActive,
   );
 
-  // Inline `~agent` autocomplete trigger for Group Chat composer.
+  // Inline `&agent` autocomplete trigger for Group Chat composer.
   const activeTokenTrigger = (() => {
     const clamped = Math.max(0, Math.min(message.length, cursorPos));
     let start = clamped - 1;
@@ -100,7 +100,7 @@ export function FactoryGroupChatTab({
 
   function applySummonCandidate(agent: WorkshopAgentProfile) {
     if (!activeTokenTrigger) return;
-    const replacement = `~${agent.slug} `;
+    const replacement = `&${agent.slug} `;
     const replaced = replaceTextRange(
       message,
       activeTokenTrigger.rangeStart,
@@ -284,7 +284,7 @@ export function FactoryGroupChatTab({
           <div className="mx-auto my-auto flex max-w-md flex-col items-center gap-1.5 text-center">
             <p className="text-sm font-medium">{gt`Talk to the Foreman to start`}</p>
             <p className="text-xs text-muted-foreground">
-              {gt`Describe what you want built or summon any agent with ~agent. The Foreman evaluates scope, delegates to active project agents in isolated Git worktrees, and distills updates into the Dashboard.`}
+              {gt`Describe what you want built or summon any agent with &agent. The Foreman evaluates scope, delegates to active project agents in isolated Git worktrees, and distills updates into the Dashboard.`}
             </p>
           </div>
         ) : (
@@ -357,7 +357,7 @@ export function FactoryGroupChatTab({
                       aria-hidden="true"
                       className={`size-2.5 shrink-0 rounded-full ${AGENT_COLOR_DOT_CLASS[agent.color]}`}
                     />
-                    <span className="font-mono font-medium">~{agent.slug}</span>
+                    <span className="font-mono font-medium">{`&${agent.slug}`}</span>
                     <span className="truncate font-medium">{agent.name}</span>
                     <span className="min-w-0 flex-1 truncate text-muted-foreground">
                       {agent.roleDescription}
@@ -401,7 +401,7 @@ export function FactoryGroupChatTab({
             </Select>
           </div>
           <span className="text-2xs text-muted-foreground">
-            {gt`Turns used: ${{ used: state.settings.agentTurnsUsed }} / ${{ max: state.settings.maxAgentTurns }} · Type ~ to summon any agent`}
+            {gt`Turns used: ${{ used: state.settings.agentTurnsUsed }} / ${{ max: state.settings.maxAgentTurns }} · Type & to summon any agent`}
           </span>
         </div>
         <div className="flex items-end gap-2">
@@ -409,7 +409,7 @@ export function FactoryGroupChatTab({
             <Textarea
               ref={textareaRef}
               rows={2}
-              placeholder={gt`Tell the Foreman what to build or type ~agent to summon a specialist...`}
+              placeholder={gt`Tell the Foreman what to build or type &agent to summon a specialist...`}
               value={message}
               onChange={(event) => {
                 setMessage(event.target.value);

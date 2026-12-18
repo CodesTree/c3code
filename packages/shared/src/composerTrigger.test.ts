@@ -209,32 +209,32 @@ describe("parseSideChatCommand", () => {
 });
 
 describe("detectComposerAgentTrigger & parseAgentSummons", () => {
-  it("detects ~agent tokens and ignores home paths and numeric approximations", () => {
-    expect(detectComposerAgentTrigger("~", 0, 1)).toEqual({
+  it("detects &agent tokens and ignores shell &&, query params, and numeric tokens", () => {
+    expect(detectComposerAgentTrigger("&", 0, 1)).toEqual({
       kind: "agent",
       query: "",
       rangeStart: 0,
       rangeEnd: 1,
     });
-    expect(detectComposerAgentTrigger("~backend-builder", 4, 20)).toEqual({
+    expect(detectComposerAgentTrigger("&backend-builder", 4, 20)).toEqual({
       kind: "agent",
       query: "backend-builder",
       rangeStart: 4,
       rangeEnd: 20,
     });
-    expect(detectComposerAgentTrigger("~/src/app.ts", 0, 12)).toBeNull();
-    expect(detectComposerAgentTrigger("~10", 0, 3)).toBeNull();
-    expect(detectComposerAgentTrigger("~2.5", 0, 4)).toBeNull();
+    expect(detectComposerAgentTrigger("&&", 0, 2)).toBeNull();
+    expect(detectComposerAgentTrigger("a=1&b=2", 0, 7)).toBeNull();
+    expect(detectComposerAgentTrigger("&10", 0, 3)).toBeNull();
   });
 
-  it("extracts unique ~slug summons while ignoring code blocks and paths", () => {
+  it("extracts unique &slug summons while ignoring prose &, &&, HTML entities, URLs, and code blocks", () => {
     const prompt = [
-      "Please ask ~backend-builder and ~Code-Simplifier to check ~/config.json.",
-      "Ignore `~inline-ignored` and:",
+      "Please ask &backend-builder & &Code-Simplifier to check A & B && run https://x.test?a=1&foo=2 and &amp;.",
+      "Ignore `&inline-ignored` and:",
       "```ts",
-      "// ~fenced-ignored",
+      "// &fenced-ignored",
       "```",
-      "Ping ~backend-builder again!",
+      "Ping &backend-builder again!",
     ].join("\n");
     expect(parseAgentSummons(prompt)).toEqual(["backend-builder", "code-simplifier"]);
   });

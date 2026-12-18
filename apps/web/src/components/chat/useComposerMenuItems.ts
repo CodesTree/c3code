@@ -154,7 +154,7 @@ export function useComposerMenuItems({
       input: { action: { type: "list", projectId: pullRequestProjectId } },
     }),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetches configured Workshop agents on demand only when the user opens the `~` summon picker.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetches configured Workshop agents on demand only when the user opens the `&` summon picker.
   useEffect(() => {
     if (!isAgentTrigger) return;
     let active = true;
@@ -495,7 +495,7 @@ export function useComposerMenuItems({
           type: "agent" as const,
           agentSlug: agent.slug,
           agentColor: agent.color,
-          label: `~${agent.slug}`,
+          label: `&${agent.slug}`,
           description: `${agent.name} · ${agent.roleDescription}`,
         }));
     }

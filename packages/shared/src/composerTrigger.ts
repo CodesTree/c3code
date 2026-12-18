@@ -159,9 +159,9 @@ export function detectComposerPathTrigger(token: string, tokenStart: number, cur
   };
 }
 
-// `~agent` trigger starts at token start or after full-width punctuation; ignores ~/paths and ~123 approximations.
+// `&agent` trigger starts at token start or after full-width punctuation; ignores `&&`, query params, and numeric tokens.
 const AGENT_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))~([a-zA-Z0-9_-]*)$`,
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))&([a-zA-Z0-9_-]*)$`,
   "u",
 );
 const NUMERIC_APPROX_QUERY = /^[0-9][0-9.,_]*$/u;
@@ -180,12 +180,13 @@ export function detectComposerAgentTrigger(token: string, tokenStart: number, cu
 }
 
 const FENCED_CODE_BLOCK = /(?:```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/gu;
+// Trailing boundary intentionally omits `;` and `=` so HTML entities (`&amp;`) and query params (`&foo=bar`) never match.
 const AGENT_SUMMON_PATTERN =
-  /(?:^|[\s([{"'.,;!?，。！？])~([a-z][a-z0-9_-]{0,63})(?=$|[\s)\]}"'.,;:!?，。！？])/giu;
+  /(?:^|[\s([{"'.,;!?，。！？])&([a-z][a-z0-9_-]{0,63})(?=$|[\s)\]}"'.,:!?，。！？])/giu;
 
-/** Extracts unique lowercased `~agent-slug` summons outside code blocks and inline code. */
+/** Extracts unique lowercased `&agent-slug` summons outside code blocks and inline code. */
 export function parseAgentSummons(text: string): ReadonlyArray<string> {
-  if (!text.includes("~")) return [];
+  if (!text.includes("&")) return [];
   const stripped = text.replace(FENCED_CODE_BLOCK, " ");
   const seen = new Set<string>();
   const ordered: string[] = [];

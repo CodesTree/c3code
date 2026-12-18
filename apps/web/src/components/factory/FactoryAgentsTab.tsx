@@ -368,7 +368,7 @@ export function FactoryAgentsTab({
     ? scheduledTasks.filter(
         (task) =>
           task.projectId === projectId &&
-          (task.prompt.toLowerCase().includes(`~${activeAgent.slug.toLowerCase()}`) ||
+          (task.prompt.toLowerCase().includes(`&${activeAgent.slug.toLowerCase()}`) ||
             task.title.toLowerCase().includes(activeAgent.name.toLowerCase())),
       )
     : [];
@@ -503,7 +503,7 @@ export function FactoryAgentsTab({
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-sm font-semibold">{activeAgent.name}</h2>
                     <span className="font-mono text-2xs text-muted-foreground">
-                      ~{activeAgent.slug}
+                      {`&${activeAgent.slug}`}
                     </span>
                     <Badge size="sm" variant="outline">
                       {activeAgent.scope === "user" ? gt`User-wide` : gt`Project`}
@@ -1031,7 +1031,7 @@ export function FactoryAgentsTab({
                 </div>
                 {matchingRoutines.length === 0 ? (
                   <p className="text-2xs text-muted-foreground">
-                    {gt`No scheduled routines mention ~${{ slug: activeAgent.slug }} yet. Mention ~${{ slug: activeAgent.slug }} in any C3 Code scheduled task prompt to run this agent on a schedule.`}
+                    {gt`No scheduled routines mention &${{ slug: activeAgent.slug }} yet. Mention &${{ slug: activeAgent.slug }} in any C3 Code scheduled task prompt to run this agent on a schedule.`}
                   </p>
                 ) : (
                   <div className="flex flex-col gap-1">

@@ -470,13 +470,13 @@ it.effect(
         .pipe(Effect.flip);
       assert.strictEqual(blockedHost.reason, "importBlocked");
 
-      // 6. ~agent summoning in a normal thread injects persona + isolated memory without cross-project leaks.
+      // 6. &agent summoning in a normal thread injects persona + isolated memory without cross-project leaks.
       const summons = yield* WorkshopAgentSummons.WorkshopAgentSummons;
       const normalThreadId = ThreadId.make("normal-chat-1");
       const summonedA = yield* summons.resolveForThreadMessage({
         threadId: normalThreadId,
         projectId: ProjectId.make("proj-a"),
-        text: "Hey ~security-auditor please check our login handler",
+        text: "Hey &security-auditor please check our login handler",
       });
       assert.isTrue(summonedA.includes("Security Auditor"));
       assert.isTrue(summonedA.includes("TOP_SECRET_PROJECT_MEMORY"));
@@ -486,7 +486,7 @@ it.effect(
       const summonedB = yield* summons.resolveForThreadMessage({
         threadId: ThreadId.make("normal-chat-2"),
         projectId: ProjectId.make("proj-b"),
-        text: "Hey ~security-auditor please check our login handler",
+        text: "Hey &security-auditor please check our login handler",
       });
       assert.strictEqual(summonedB, "");
 

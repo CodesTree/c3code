@@ -2601,7 +2601,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "agent") {
-      const replacement = `~${item.agentSlug} `;
+      const replacement = `&${item.agentSlug} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,

@@ -261,7 +261,7 @@ const make = Effect.gen(function* () {
             )
             VALUES(
               ${sessionId}, ${projectId}, ${row.id}, ${input.threadId}, 'direct',
-              ${threadTitle.slice(0, 256)}, ${`Summoned via ~${row.slug} in chat.`}, 'running',
+              ${threadTitle.slice(0, 256)}, ${`Summoned via &${row.slug} in chat.`}, 'running',
               NULL, NULL, NULL, ${now}, ${now}
             )
           `.pipe(Effect.ignore);
