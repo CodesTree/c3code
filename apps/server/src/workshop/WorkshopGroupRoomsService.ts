@@ -284,14 +284,15 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const eventRows = yield* sql<RoomEventRow>`
+    const newestEventRows = yield* sql<RoomEventRow>`
       SELECT id, room_id, seq, kind, agent_id, agent_name, agent_slug, agent_color,
         round_index, discussion_id, content, metadata_json, created_at
       FROM workshop_group_room_events
       WHERE room_id = ${row.id}
-      ORDER BY seq ASC
+      ORDER BY seq DESC
       LIMIT 250
     `;
+    const eventRows = [...newestEventRows].reverse();
     const events: WorkshopGroupRoomEvent[] = eventRows.map((ev) => {
       const meta = Option.getOrUndefined(decodeEventMetadata(ev.metadata_json));
       const fallbackAgent = ev.agent_id ? agentsById.get(ev.agent_id) : undefined;
@@ -513,11 +514,7 @@ const make = Effect.gen(function* () {
           FROM workshop_project_settings
           WHERE project_id = ${input.projectId}
         `;
-        if (
-          settingsRow &&
-          (settingsRow.active_execution_status === "paused" ||
-            settingsRow.active_execution_status === "interrupted")
-        ) {
+        if (settingsRow && settingsRow.active_execution_status === "paused") {
           const now = DateTime.formatIso(yield* DateTime.now);
           yield* sql`
             UPDATE workshop_group_rooms

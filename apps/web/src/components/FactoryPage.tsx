@@ -33,6 +33,24 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 type FactoryTab = "dashboard" | "group_chat" | "agents";
 
+const FACTORY_PROJECT_STORAGE_KEY = "t3code:workshop:selectedProjectKey";
+
+function readStoredProjectKey(): string {
+  try {
+    return window.sessionStorage.getItem(FACTORY_PROJECT_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredProjectKey(key: string) {
+  try {
+    window.sessionStorage.setItem(FACTORY_PROJECT_STORAGE_KEY, key);
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
 export default function FactoryPage() {
   const gt = useGT();
   const navigate = useNavigate();
@@ -51,7 +69,9 @@ export default function FactoryPage() {
     label: connected.size > 1 ? `${project.title} · ${project.environmentId}` : project.title,
   }));
 
-  const [selectedProjectKey, setSelectedProjectKey] = useState(projectOptions[0]?.key ?? "");
+  const [selectedProjectKey, setSelectedProjectKey] = useState(
+    () => readStoredProjectKey() || (projectOptions[0]?.key ?? ""),
+  );
   const activeProject =
     projectOptions.find((option) => option.key === selectedProjectKey) ?? projectOptions[0] ?? null;
   const activeEnvId: EnvironmentId = activeProject?.environmentId ?? ("" as EnvironmentId);
@@ -61,7 +81,10 @@ export default function FactoryPage() {
   const [state, setState] = useState<WorkshopFactoryV2State | null>(null);
   const [inspectThreadId, setInspectThreadId] = useState<ThreadId | null>(null);
   const [busy, setBusy] = useState(false);
-  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<{
+    readonly reason: string;
+    readonly message: string;
+  } | null>(null);
 
   const allowed = useAtomValue(serverEnvironment.workshopFactory.permissionAtom(activeEnvId));
   const sendFactory = useAtomCommand(serverEnvironment.workshopFactory, { reportFailure: false });
@@ -123,20 +146,28 @@ export default function FactoryPage() {
     if (result._tag === "Success") {
       return { ok: true as const, state: result.value.state };
     }
+    const reason = extractFailureReason(result.cause);
     return {
       ok: false as const,
-      error: errorLabel(extractFailureReason(result.cause)),
+      reason,
+      error: errorLabel(reason),
     };
   }
 
-  async function refreshProjectState(environmentId: EnvironmentId, projectId: ProjectId) {
+  async function refreshProjectState(
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+    options?: { readonly preserveError?: boolean },
+  ) {
     const next = await fetchProjectState(environmentId, projectId);
     if (next.ok) {
       setState(next.state);
-      setErrorBanner(null);
+      if (!options?.preserveError) {
+        setErrorBanner(null);
+      }
       return true;
     }
-    setErrorBanner(next.error);
+    setErrorBanner({ reason: next.reason, message: next.error });
     return false;
   }
 
@@ -175,7 +206,7 @@ export default function FactoryPage() {
         setState(next.state);
         setErrorBanner(null);
       } else {
-        setErrorBanner(next.error);
+        setErrorBanner({ reason: next.reason, message: next.error });
       }
     });
     return () => {
@@ -196,8 +227,12 @@ export default function FactoryPage() {
       setState(result.value.state);
       return true;
     }
-    setErrorBanner(errorLabel(extractFailureReason(result.cause)));
-    await refreshProjectState(activeProject.environmentId, activeProject.projectId);
+    const reason = extractFailureReason(result.cause);
+    setErrorBanner({ reason, message: errorLabel(reason) });
+    // Keep the action's error visible while refreshing state so it does not flash and disappear.
+    await refreshProjectState(activeProject.environmentId, activeProject.projectId, {
+      preserveError: true,
+    });
     return false;
   }
 
@@ -223,7 +258,8 @@ export default function FactoryPage() {
         exportedBundle: result.value.exportedBundle,
       };
     }
-    setErrorBanner(errorLabel(extractFailureReason(result.cause)));
+    const reason = extractFailureReason(result.cause);
+    setErrorBanner({ reason, message: errorLabel(reason) });
     return null;
   }
 
@@ -256,6 +292,7 @@ export default function FactoryPage() {
               onValueChange={(value) => {
                 if (!value) return;
                 setSelectedProjectKey(value);
+                writeStoredProjectKey(value);
                 setInspectThreadId(null);
               }}
             >
@@ -327,15 +364,31 @@ export default function FactoryPage() {
               role="alert"
               className="flex items-center justify-between gap-2 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive-foreground"
             >
-              <span>{errorBanner}</span>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Dismiss error`}
-                onClick={() => setErrorBanner(null)}
-              >
-                <XIcon />
-              </Button>
+              <span className="min-w-0 flex-1">{errorBanner.message}</span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {(errorBanner.reason === "pausedByGate" ||
+                  errorBanner.reason === "budgetExceeded" ||
+                  errorBanner.reason === "loopLimitExceeded") &&
+                  tab !== "dashboard" && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setTab("dashboard");
+                      }}
+                    >
+                      {gt`Open Dashboard`}
+                    </Button>
+                  )}
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Dismiss error`}
+                  onClick={() => setErrorBanner(null)}
+                >
+                  <XIcon />
+                </Button>
+              </div>
             </div>
           )}
 
@@ -368,6 +421,7 @@ export default function FactoryPage() {
                 />
               ) : tab === "group_chat" ? (
                 <FactoryGroupChatTab
+                  key={activeProjectId}
                   environmentId={activeProject.environmentId}
                   projectId={activeProjectId}
                   state={state}

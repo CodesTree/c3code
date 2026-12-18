@@ -726,6 +726,69 @@ const make = Effect.gen(function* () {
     } satisfies WorkshopFactoryV2State;
   });
 
+  /**
+   * Conversational Hermes Group Chats are sessionless and read-only, so stale coding-worktree
+   * gates (`recovery`, `external_action`, `product_decision`, or `interrupted` status) do not
+   * block chatting with agents. Explicit user pauses, spend caps, and turn limits still apply.
+   */
+  const enforceRoomConversationGates = Effect.fn(
+    "WorkshopFactoryService.enforceRoomConversationGates",
+  )(function* (projectId: ProjectId, settings: WorkshopProjectSettings) {
+    if (settings.activeExecutionStatus === "paused") {
+      return yield* pausedByGate;
+    }
+
+    const openHardGates = yield* sql<{ readonly id: string }>`
+      SELECT id FROM workshop_inbox_items
+      WHERE project_id = ${projectId}
+        AND kind = 'pause_gate'
+        AND status = 'open'
+        AND gate_kind IN ('budget_limit', 'loop_limit')
+      LIMIT 1
+    `;
+    if (openHardGates.length > 0) {
+      return yield* pausedByGate;
+    }
+
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const spend = yield* computeSpendSummary(settings.maxSpendUsd);
+    if (spend.isOverCap) {
+      yield* sql`
+        UPDATE workshop_project_settings
+        SET active_execution_status = 'paused', updated_at = ${now}
+        WHERE project_id = ${projectId}
+      `;
+      yield* insertInboxItem({
+        projectId,
+        kind: "pause_gate",
+        gateKind: "budget_limit",
+        title: `Spend cap reached ($${settings.maxSpendUsd.toFixed(2)})`,
+        body: `Measured + estimated spend reached the configured project cap ($${settings.maxSpendUsd.toFixed(2)}). Increase the cap or approve resuming.`,
+        agentId: null,
+        threadId: null,
+      });
+      return yield* budgetExceeded;
+    }
+
+    if (settings.agentTurnsUsed >= settings.maxAgentTurns) {
+      yield* sql`
+        UPDATE workshop_project_settings
+        SET active_execution_status = 'paused', updated_at = ${now}
+        WHERE project_id = ${projectId}
+      `;
+      yield* insertInboxItem({
+        projectId,
+        kind: "pause_gate",
+        gateKind: "loop_limit",
+        title: `Agent turn limit reached (${settings.maxAgentTurns})`,
+        body: `Reached the bounded agent-to-agent turn limit (${settings.maxAgentTurns}). Review Group Chat progress and approve resuming to reset the turn counter.`,
+        agentId: null,
+        threadId: null,
+      });
+      return yield* loopLimitExceeded;
+    }
+  });
+
   const enforceExecutionGates = Effect.fn("WorkshopFactoryService.enforceExecutionGates")(
     function* (projectId: ProjectId, settings: WorkshopProjectSettings) {
       if (
@@ -1373,7 +1436,7 @@ const make = Effect.gen(function* () {
 
     if (action.type === "sendRoomMessage") {
       const settings = yield* ensureProjectDefaults(action.projectId);
-      yield* enforceExecutionGates(action.projectId, settings);
+      yield* enforceRoomConversationGates(action.projectId, settings);
       yield* groupRooms.sendMessage({
         projectId: action.projectId,
         roomId: action.roomId,
@@ -1392,7 +1455,7 @@ const make = Effect.gen(function* () {
 
     if (action.type === "continueRoomDiscussion") {
       const settings = yield* ensureProjectDefaults(action.projectId);
-      yield* enforceExecutionGates(action.projectId, settings);
+      yield* enforceRoomConversationGates(action.projectId, settings);
       yield* groupRooms.continueDiscussion(action.projectId, action.roomId);
       const state = yield* loadState(action.projectId);
       return { state } satisfies WorkshopFactoryV2Result;

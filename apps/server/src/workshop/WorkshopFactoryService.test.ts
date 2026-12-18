@@ -18,6 +18,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -721,6 +722,113 @@ it.effect(
         action: { type: "deleteGroupRoom", projectId, roomId: room.id },
       });
       assert.strictEqual(afterDelete.state.rooms.length, 0);
+    }).pipe(Effect.provide(env.layer));
+  },
+);
+
+it.effect(
+  "allows sessionless group chat rooms even when a stale worktree recovery/external gate is open, while still respecting explicit pause",
+  () => {
+    const env = makeTestEnv({
+      onGroupTurn: (input) =>
+        Effect.succeed({
+          text: input.agentName === "Helper1" ? "Hello from Helper1!" : "(pass)",
+          interrupted: false,
+        }),
+    });
+
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const agents = yield* WorkshopAgentsService.WorkshopAgentsService;
+      const factory = yield* WorkshopFactoryService.WorkshopFactoryService;
+      const roomsService = yield* WorkshopGroupRoomsService.WorkshopGroupRoomsService;
+      const projectId = ProjectId.make("proj-1");
+
+      const h1 = (yield* agents.handle({
+        action: {
+          type: "create",
+          scope: "project",
+          projectId,
+          name: "Helper1",
+          roleDescription: "Helper",
+          providerInstanceId: ProviderInstanceId.make("dev-replay"),
+          model: "builder-model",
+        },
+      })).agent!;
+      const h2 = (yield* agents.handle({
+        action: {
+          type: "create",
+          scope: "project",
+          projectId,
+          name: "Hermes",
+          roleDescription: "Partner",
+          providerInstanceId: ProviderInstanceId.make("dev-replay"),
+          model: "foreman-model",
+        },
+      })).agent!;
+
+      const room = (yield* factory.handle({
+        action: {
+          type: "createGroupRoom",
+          projectId,
+          memberAgentIds: [h1.id, h2.id],
+        },
+      })).state.rooms[0]!;
+
+      // Simulate a stale interrupted coding worktree + open recovery gate from a prior server restart.
+      yield* factory.handle({
+        action: {
+          type: "requestExternalAction",
+          projectId,
+          actionKind: "git_push",
+          title: "Push old worktree",
+          body: "Old coding session wanted to push",
+        },
+      });
+      // Simulate crash-recovery interrupted status alongside the open worktree gate.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        UPDATE workshop_project_settings
+        SET active_execution_status = 'interrupted'
+        WHERE project_id = ${projectId}
+      `;
+
+      // Conversational group chat still works and persists user + agent messages!
+      yield* factory.handle({
+        action: {
+          type: "sendRoomMessage",
+          projectId,
+          roomId: room.id,
+          content: "Say hello",
+        },
+      });
+      yield* roomsService.awaitRoomIdle(room.id);
+
+      const reloaded = yield* factory.handle({ action: { type: "getState", projectId } });
+      const persistedRoom = reloaded.state.rooms.find((r) => r.id === room.id)!;
+      assert.strictEqual(persistedRoom.status, "settled");
+      assert.isTrue(
+        persistedRoom.events.some((ev) => ev.kind === "user" && ev.content === "Say hello"),
+      );
+      assert.isTrue(
+        persistedRoom.events.some(
+          (ev) => ev.kind === "member" && ev.content === "Hello from Helper1!",
+        ),
+      );
+
+      // Explicit user pause STILL blocks sending until resumed.
+      yield* factory.handle({ action: { type: "pauseExecution", projectId } });
+      const pausedErr = yield* factory
+        .handle({
+          action: {
+            type: "sendRoomMessage",
+            projectId,
+            roomId: room.id,
+            content: "Should be blocked while paused",
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(pausedErr.reason, "pausedByGate");
     }).pipe(Effect.provide(env.layer));
   },
 );

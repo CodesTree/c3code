@@ -118,6 +118,34 @@ interface MentionOption {
   readonly color: WorkshopAgentColor | null;
 }
 
+function roomSelectionStorageKey(projectId: ProjectId): string {
+  return `t3code:workshop:room:${projectId}`;
+}
+
+function roomDraftStorageKey(roomId: string): string {
+  return `t3code:workshop:room-draft:${roomId}`;
+}
+
+function readStorage(key: string): string {
+  try {
+    return window.sessionStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStorage(key: string, value: string) {
+  try {
+    if (value) {
+      window.sessionStorage.setItem(key, value);
+    } else {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
 export function FactoryGroupChatTab({
   environmentId,
   projectId,
@@ -135,17 +163,39 @@ export function FactoryGroupChatTab({
 }) {
   const gt = useGT();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [selectedRoomId, setSelectedRoomId] = useState<string>("");
+  const [selectedRoomId, setSelectedRoomId] = useState<string>(() =>
+    readStorage(roomSelectionStorageKey(projectId)),
+  );
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [showMembersDrawer, setShowMembersDrawer] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draftsByRoom, setDraftsByRoom] = useState<Record<string, string>>({});
   const [cursorPos, setCursorPos] = useState(0);
   const [highlightedIdx, setHighlightedIdx] = useState(0);
   const [dismissedRange, setDismissedRange] = useState<number | null>(null);
 
   const activeRoom: WorkshopGroupRoom | null =
     state.rooms.find((room) => room.id === selectedRoomId) ?? state.rooms[0] ?? null;
+
+  const activeRoomId = activeRoom?.id ?? "";
+  const draft =
+    activeRoomId === ""
+      ? ""
+      : activeRoomId in draftsByRoom
+        ? (draftsByRoom[activeRoomId] ?? "")
+        : readStorage(roomDraftStorageKey(activeRoomId));
+
+  function updateDraft(next: string) {
+    if (!activeRoomId) return;
+    setDraftsByRoom((prev) => ({ ...prev, [activeRoomId]: next }));
+    writeStorage(roomDraftStorageKey(activeRoomId), next);
+  }
+
+  function selectRoom(roomId: string) {
+    setSelectedRoomId(roomId);
+    writeStorage(roomSelectionStorageKey(projectId), roomId);
+    setShowMembersDrawer(false);
+  }
 
   const isRunning = activeRoom?.status === "running";
   const isBounded = activeRoom?.status === "bounded";
@@ -214,7 +264,7 @@ export function FactoryGroupChatTab({
       activeTokenTrigger.rangeEnd,
       replacement,
     );
-    setDraft(replaced.text);
+    updateDraft(replaced.text);
     setCursorPos(replaced.cursor);
     setDismissedRange(null);
     setHighlightedIdx(0);
@@ -228,7 +278,7 @@ export function FactoryGroupChatTab({
   }
 
   async function handleSend() {
-    if (!activeRoom) return;
+    if (!activeRoom || busy || allMembersUnassigned) return;
     const trimmed = draft.trim();
     if (!trimmed || isRunning) return;
     const ok = await onFactoryAction({
@@ -238,7 +288,7 @@ export function FactoryGroupChatTab({
       content: trimmed,
     });
     if (ok) {
-      setDraft("");
+      updateDraft("");
       setCursorPos(0);
       setDismissedRange(null);
     }
@@ -297,8 +347,7 @@ export function FactoryGroupChatTab({
                   key={room.id}
                   type="button"
                   onClick={() => {
-                    setSelectedRoomId(room.id);
-                    setShowMembersDrawer(false);
+                    selectRoom(room.id);
                   }}
                   className={`flex w-full flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors ${
                     selected
@@ -633,7 +682,7 @@ export function FactoryGroupChatTab({
                     placeholder={gt`Message the group, or type &mention to assign...`}
                     value={draft}
                     onChange={(event) => {
-                      setDraft(event.target.value);
+                      updateDraft(event.target.value);
                       setCursorPos(event.target.selectionStart ?? event.target.value.length);
                       setDismissedRange(null);
                     }}
@@ -644,6 +693,7 @@ export function FactoryGroupChatTab({
                       setCursorPos(event.currentTarget.selectionStart ?? draft.length);
                     }}
                     onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) return;
                       if (activeTokenTrigger && mentionOptions.length > 0) {
                         if (event.key === "ArrowDown") {
                           event.preventDefault();
@@ -721,7 +771,7 @@ export function FactoryGroupChatTab({
           availableAgents={state.availableAgents}
           busy={busy}
           onFactoryAction={onFactoryAction}
-          onRoomSaved={() => setSelectedRoomId("")}
+          onRoomSaved={() => selectRoom("")}
         />
       )}
 
@@ -736,7 +786,7 @@ export function FactoryGroupChatTab({
           room={activeRoom}
           busy={busy}
           onFactoryAction={onFactoryAction}
-          onRoomDeleted={() => setSelectedRoomId("")}
+          onRoomDeleted={() => selectRoom("")}
         />
       )}
     </div>
