@@ -351,3 +351,122 @@ it.effect(
     }).pipe(Effect.provide(env.layer));
   },
 );
+
+it.effect(
+  "previews and imports Hermes folders, single Markdown files, and portable exports while blocking SSRF GitHub URLs",
+  () => {
+    const env = makeTestEnv();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const agents = yield* WorkshopAgentsService.WorkshopAgentsService;
+
+      // 1. Preview a Hermes-style folder upload (SOUL.md + SKILL.md) without writing to DB.
+      const beforeCount = (yield* agents.listAgents(ProjectId.make("proj-a"))).length;
+      const folderPreview = yield* agents.handle({
+        action: {
+          type: "previewImport",
+          source: {
+            kind: "uploadedFiles",
+            label: "security-auditor",
+            files: [
+              {
+                relativePath: "security-auditor/SOUL.md",
+                content:
+                  "---\nname: Security Auditor\ndescription: Audits auth and input validation\ncolor: rose\n---\n\n# Security Auditor\nCheck every boundary.",
+              },
+              {
+                relativePath: "security-auditor/skills/owasp-check/SKILL.md",
+                content:
+                  "---\nname: OWASP Check\ndescription: Verify OWASP Top 10 controls\n---\n\n# OWASP\nCheck SQLi and SSRF.",
+              },
+            ],
+          },
+        },
+      });
+      assert.strictEqual(folderPreview.importPreview?.name, "Security Auditor");
+      assert.strictEqual(folderPreview.importPreview?.color, "rose");
+      assert.strictEqual(folderPreview.importPreview?.skills.length, 1);
+      assert.strictEqual(folderPreview.importPreview?.skills[0]?.slug, "owasp-check");
+      assert.isTrue((folderPreview.importPreview?.warnings.length ?? 0) > 0);
+      // Confirm preview did not create any agent yet.
+      assert.strictEqual((yield* agents.listAgents(ProjectId.make("proj-a"))).length, beforeCount);
+
+      // 2. Confirm import into project scope with validated model.
+      const imported = yield* agents.handle({
+        action: {
+          type: "confirmImport",
+          scope: "project",
+          projectId: ProjectId.make("proj-a"),
+          providerInstanceId: ProviderInstanceId.make("dev-replay"),
+          model: "fast-coder",
+          preview: folderPreview.importPreview!,
+        },
+      });
+      assert.isNotNull(imported.agent);
+      assert.strictEqual(imported.agent?.scope, "project");
+      assert.strictEqual(imported.agent?.skills.length, 1);
+      assert.strictEqual(imported.agent?.model, "fast-coder");
+
+      // 3. Export agent bundle and verify project-private MEMORY.md is NOT leaked in export.
+      yield* agents.handle({
+        action: {
+          type: "update",
+          agentId: imported.agent!.id,
+          projectId: ProjectId.make("proj-a"),
+          memoryMarkdown: "TOP_SECRET_PROJECT_MEMORY",
+        },
+      });
+      const exported = yield* agents.handle({
+        action: {
+          type: "exportAgent",
+          agentId: imported.agent!.id,
+          projectId: ProjectId.make("proj-a"),
+        },
+      });
+      assert.isNotNull(exported.exportedBundle);
+      assert.strictEqual(exported.exportedBundle?.formatVersion, 1);
+      assert.strictEqual(exported.exportedBundle?.agent.skills.length, 1);
+      assert.isFalse(exported.exportedBundle!.markdownExport.includes("TOP_SECRET_PROJECT_MEMORY"));
+
+      // 4. Round-trip import from exported Markdown file.
+      const mdPreview = yield* agents.handle({
+        action: {
+          type: "previewImport",
+          source: {
+            kind: "uploadedFiles",
+            label: "security-auditor.md",
+            files: [
+              {
+                relativePath: "security-auditor.md",
+                content: exported.exportedBundle!.markdownExport,
+              },
+            ],
+          },
+        },
+      });
+      assert.strictEqual(mdPreview.importPreview?.name, "Security Auditor");
+      assert.strictEqual(mdPreview.importPreview?.color, "rose");
+
+      // 5. Reject non-GitHub / non-HTTPS URLs to prevent SSRF.
+      const blockedHttp = yield* agents
+        .handle({
+          action: {
+            type: "previewImport",
+            source: { kind: "githubUrl", url: "http://127.0.0.1:8080/agent.md" },
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(blockedHttp.reason, "importBlocked");
+
+      const blockedHost = yield* agents
+        .handle({
+          action: {
+            type: "previewImport",
+            source: { kind: "githubUrl", url: "https://evil.example.com/owner/repo/agent.md" },
+          },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(blockedHost.reason, "importBlocked");
+    }).pipe(Effect.provide(env.layer));
+  },
+);

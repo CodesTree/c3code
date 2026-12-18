@@ -31,6 +31,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { HttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -43,6 +44,12 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as UsageService from "../usage/UsageService.ts";
+import {
+  buildAgentExportBundle,
+  previewFromFiles,
+  previewGitHubImport,
+  previewLocalPathImport,
+} from "./agentImportExport.ts";
 import {
   EMPTY_AGENT_LIMITS,
   STARTER_AGENTS,
@@ -325,6 +332,7 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const usageServiceOption = yield* Effect.serviceOption(UsageService.UsageService);
+  const httpClientOption = yield* Effect.serviceOption(HttpClient.HttpClient);
 
   const agentsRootDir = path.resolve(config.stateDir, "workshop", "agents");
 
@@ -1256,6 +1264,116 @@ const make = Effect.gen(function* () {
         startNew: false,
         kind: "tuning",
       });
+    }
+
+    if (action.type === "previewImport") {
+      if (action.source.kind === "localPath") {
+        const importPreview = yield* previewLocalPathImport(fs, path, action.source.path);
+        return emptyResult({ importPreview });
+      }
+      if (action.source.kind === "githubUrl") {
+        const importPreview = yield* previewGitHubImport(httpClientOption, action.source.url);
+        return emptyResult({ importPreview });
+      }
+      const importPreview = previewFromFiles({
+        label: action.source.label,
+        sourceKind: "uploadedFiles",
+        sourceSummary: action.source.label,
+        files: action.source.files,
+      });
+      if (!importPreview) {
+        return yield* new WorkshopAgentsError({ reason: "importFailed" });
+      }
+      return emptyResult({ importPreview });
+    }
+
+    if (action.type === "confirmImport") {
+      if (action.scope === "user" && action.projectId !== null) return yield* invalidInput;
+      if (action.scope === "project" && action.projectId === null) return yield* invalidInput;
+      if (action.projectId !== null) {
+        const project = yield* projects
+          .getById(action.projectId)
+          .pipe(Effect.mapError(() => unavailable));
+        if (Option.isNone(project)) return yield* unavailable;
+      }
+      yield* validateProviderModel(action.providerInstanceId, action.model);
+
+      const { preview } = action;
+      const id = `agent-${(yield* random.uuidV4()).slice(0, 12)}`;
+      const slug = slugifyAgentName(preview.name);
+      const actionsJson = yield* encodeActionsJson(sanitizeAgentActions(preview.actions, null));
+      const limitsJson = yield* encodeLimitsJson(normalizeLimits(preview.limits));
+
+      yield* sql`
+        INSERT INTO workshop_agents(
+          id, scope, project_id, slug, name, role_description, color, conversation_style,
+          is_starter, starter_key, is_active, provider_instance_id, model, model_options_json,
+          tuning_thread_id, disabled_skills_json, actions_json, mcp_servers_json,
+          ask_before_acting, worktree_policy, limits_json, created_at, updated_at
+        )
+        VALUES(
+          ${id}, ${action.scope}, ${action.projectId}, ${slug}, ${preview.name},
+          ${preview.roleDescription}, ${preview.color}, ${preview.conversationStyle},
+          0, NULL, 1, ${action.providerInstanceId}, ${action.model}, NULL, NULL,
+          '[]', ${actionsJson}, NULL, ${preview.askBeforeActing}, ${preview.worktreePolicy},
+          ${limitsJson}, ${now}, ${now}
+        )
+      `.pipe(Effect.mapError(() => unavailable));
+
+      const row = yield* loadAgentRow(id);
+      const agentDir = yield* agentDirFor(row);
+      yield* writeMarkdownFile(
+        yield* assertContained(path.join(agentDir, "SOUL.md")),
+        preview.soulMarkdown,
+      );
+      if (preview.userMarkdown) {
+        yield* writeMarkdownFile(
+          yield* assertContained(path.join(agentDir, "USER.md")),
+          preview.userMarkdown,
+        );
+      }
+      for (const skill of preview.skills) {
+        const safeSlug = slugifyAgentName(skill.slug, "skill");
+        if (!isSafeIdentifier(safeSlug)) continue;
+        yield* writeMarkdownFile(
+          yield* assertContained(path.join(agentDir, "skills", safeSlug, "SKILL.md")),
+          skill.content,
+        );
+      }
+
+      const usageBuckets = yield* readUsageBuckets();
+      const agent = yield* hydrateAgentProfile(row, action.projectId, usageBuckets);
+      const agents = yield* listAgents(action.projectId);
+      return emptyResult({ agents, agent });
+    }
+
+    if (action.type === "exportAgent") {
+      const row = yield* loadAgentRow(action.agentId);
+      if (
+        row.scope === "project" &&
+        action.projectId !== null &&
+        row.project_id !== action.projectId
+      ) {
+        return yield* unavailable;
+      }
+      const usageBuckets = yield* readUsageBuckets();
+      const profile = yield* hydrateAgentProfile(row, action.projectId, usageBuckets);
+      const skills = yield* Effect.forEach(profile.skills, (skill) =>
+        readFileIfExists(skill.filePath).pipe(
+          Effect.map((content) => ({
+            slug: skill.slug,
+            name: skill.name,
+            description: skill.description,
+            content,
+          })),
+        ),
+      );
+      const exportedBundle = buildAgentExportBundle({
+        profile,
+        skills,
+        exportedAt: now,
+      });
+      return emptyResult({ agent: profile, exportedBundle });
     }
 
     return yield* unavailable;
