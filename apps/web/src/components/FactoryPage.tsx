@@ -87,6 +87,10 @@ export default function FactoryPage() {
         return gt`Host authorization is required for Software Factory operations.`;
       case "cannotDeleteStarter":
         return gt`Starter agents cannot be deleted, but you can edit, deactivate, or clone them.`;
+      case "importBlocked":
+        return gt`Import source blocked: only HTTPS GitHub URLs and bounded local files are allowed.`;
+      case "importFailed":
+        return gt`Could not parse an agent profile from that source. Check SOUL.md or bundle format.`;
       default:
         return gt`Factory operation failed (${{ reason }}).`;
     }
@@ -183,11 +187,16 @@ export default function FactoryPage() {
     });
     setBusy(false);
     if (result._tag === "Success") {
-      await refreshProjectState(activeProject.environmentId, activeProject.projectId);
+      if (action.type !== "previewImport" && action.type !== "exportAgent") {
+        await refreshProjectState(activeProject.environmentId, activeProject.projectId);
+      }
       return {
         agent: result.value.agent,
         skill: result.value.skill,
         tuningThreadId: result.value.tuningThreadId,
+        directThreadId: result.value.directThreadId,
+        importPreview: result.value.importPreview,
+        exportedBundle: result.value.exportedBundle,
       };
     }
     setErrorBanner(errorLabel(extractFailureReason(result.cause)));
