@@ -58,6 +58,7 @@ export default function SessionGraphPage() {
   const [scope, setScope] = useState("");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [overview, setOverview] = useState<{
     readonly key: string;
@@ -115,7 +116,7 @@ export default function SessionGraphPage() {
   const last = Math.max(0, Math.ceil(nodes.length / pageSize) - 1);
   const current = Math.min(page, last);
   const visible = nodes.slice(current * pageSize, (current + 1) * pageSize);
-  const active = visible.find((node) => node.key === selected) ?? null;
+  const active = visible.find((node) => node.key === opened) ?? null;
   const ref = active && scopeThreadRef(active.thread.environmentId, active.thread.id);
   const scopeNodes = query ? graphNodes(threads, projects, scope, "") : nodes;
   const sources = new Map(scopeNodes.map((node, index) => [node.key, { node, index }]));
@@ -193,15 +194,17 @@ export default function SessionGraphPage() {
     }
   }
 
-  async function handleUnlink(linkId: string) {
-    if (!active) return;
+  async function handleUnlink(edge: GraphTransferEdge) {
+    if (edge.origin !== "manual_link" || !edge.linkId) return;
+    const nodeEntry = sources.get(edge.from) ?? sources.get(edge.to);
+    if (!nodeEntry) return;
     const result = await runGraphCommand({
-      environmentId: active.thread.environmentId,
+      environmentId: nodeEntry.node.thread.environmentId,
       input: {
         action: {
           type: "unlink",
-          projectId: active.thread.projectId,
-          linkId,
+          projectId: nodeEntry.node.thread.projectId,
+          linkId: edge.linkId,
         },
       },
     });
@@ -241,6 +244,7 @@ export default function SessionGraphPage() {
                   setScope(value);
                   setPage(0);
                   setSelected(null);
+                  setOpened(null);
                 }}
               >
                 <SelectTrigger size="sm" aria-label={gt`Project`}>
@@ -272,6 +276,7 @@ export default function SessionGraphPage() {
                   setQuery(event.target.value);
                   setPage(0);
                   setSelected(null);
+                  setOpened(null);
                 }}
               />
               {query && (
@@ -284,6 +289,7 @@ export default function SessionGraphPage() {
                       setQuery("");
                       setPage(0);
                       setSelected(null);
+                      setOpened(null);
                     }}
                   >
                     <XIcon />
@@ -305,6 +311,7 @@ export default function SessionGraphPage() {
                   onClick={() => {
                     setPage(current - 1);
                     setSelected(null);
+                    setOpened(null);
                   }}
                 >
                   <ChevronLeftIcon />
@@ -320,6 +327,7 @@ export default function SessionGraphPage() {
                   onClick={() => {
                     setPage(current + 1);
                     setSelected(null);
+                    setOpened(null);
                   }}
                 >
                   <ChevronRightIcon />
@@ -338,6 +346,10 @@ export default function SessionGraphPage() {
               selected={selected}
               canConnect
               onSelect={(key) => setSelected(key)}
+              onOpen={(key) => {
+                setSelected(key);
+                setOpened(key);
+              }}
               onConnect={(sourceKey, targetKey) => {
                 void handleOneStepLink(sourceKey, targetKey);
               }}
@@ -347,6 +359,9 @@ export default function SessionGraphPage() {
                 setQuery("");
                 setPage(Math.floor(toEntry.index / pageSize));
                 setSelected(toEntry.node.key);
+              }}
+              onRemoveEdge={(edge) => {
+                void handleUnlink(edge);
               }}
             />
           ) : (
@@ -368,7 +383,7 @@ export default function SessionGraphPage() {
                 variant="ghost"
                 size="icon-sm"
                 aria-label={gt`Close`}
-                onClick={() => setSelected(null)}
+                onClick={() => setOpened(null)}
               >
                 <XIcon />
               </Button>
@@ -412,7 +427,8 @@ export default function SessionGraphPage() {
               <div className="flex flex-wrap items-center gap-1.5 border-b bg-muted/20 px-3 py-1.5 text-2xs">
                 <span className="font-medium text-muted-foreground">{gt`Manual links:`}</span>
                 {activeManualLinks.map((edge) => {
-                  const peerKey = edge.from === active.key ? edge.to : edge.from;
+                  const incoming = edge.to === active.key;
+                  const peerKey = incoming ? edge.from : edge.to;
                   const peerTitle = sources.get(peerKey)?.node.thread.title ?? peerKey;
                   return (
                     <Button
@@ -420,11 +436,11 @@ export default function SessionGraphPage() {
                       size="xs"
                       variant="ghost"
                       onClick={() => {
-                        if (edge.linkId) void handleUnlink(edge.linkId);
+                        void handleUnlink(edge);
                       }}
                     >
                       <UnlinkIcon />
-                      {peerTitle}
+                      {incoming ? `← ${peerTitle}` : `→ ${peerTitle}`}
                     </Button>
                   );
                 })}

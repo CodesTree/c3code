@@ -27,6 +27,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as WorkshopSessionGraph from "../workshop/WorkshopSessionGraph.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -444,6 +445,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
               layerSessions,
               layerEvents,
               McpAppModelContext.layerEmpty,
+              WorkshopSessionGraph.layerEmpty,
             ),
           ),
         ),

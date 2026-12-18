@@ -161,6 +161,7 @@ function GraphNodeCard({
   onPointerUp,
   onLostPointerCapture,
   onClick,
+  onDoubleClick,
 }: {
   node: GraphNodeItem;
   point: GraphPoint | undefined;
@@ -192,6 +193,7 @@ function GraphNodeCard({
   onPointerUp: React.PointerEventHandler<HTMLButtonElement>;
   onLostPointerCapture: React.PointerEventHandler<HTMLButtonElement>;
   onClick: React.MouseEventHandler<HTMLButtonElement>;
+  onDoubleClick: React.MouseEventHandler<HTMLButtonElement>;
 }) {
   const gt = useGT();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -231,6 +233,7 @@ function GraphNodeCard({
       onPointerUp={onPointerUp}
       onLostPointerCapture={onLostPointerCapture}
       onClick={onClick}
+      onDoubleClick={onDoubleClick}
     >
       <span className="flex w-full items-center gap-1.5 text-xs text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">{node.project}</span>
@@ -394,8 +397,10 @@ export function GraphCanvas({
   selected,
   canConnect,
   onSelect,
+  onOpen,
   onConnect,
   onSelectEdge,
+  onRemoveEdge,
 }: {
   layoutScope: string;
   nodes: ReturnType<typeof graphNodes>;
@@ -404,8 +409,10 @@ export function GraphCanvas({
   selected: string | null;
   canConnect: boolean;
   onSelect: (key: string) => void;
+  onOpen: (key: string) => void;
   onConnect: (sourceKey: string, targetKey: string) => void;
   onSelectEdge: (edge: GraphTransferEdge) => void;
+  onRemoveEdge?: (edge: GraphTransferEdge) => void;
 }) {
   const gt = useGT();
   const [list, setList] = useState(false);
@@ -932,19 +939,39 @@ export function GraphCanvas({
                   ? trimEdgeSummary(edge.latestSummary, 140)
                   : null;
                 const dimmed = selected !== null && edge.from !== selected && edge.to !== selected;
+                const removable = Boolean(
+                  canConnect && onRemoveEdge && edge.origin === "manual_link" && edge.linkId,
+                );
                 return (
                   <Tooltip key={JSON.stringify(["badge", edge.origin, edge.from, edge.to])}>
                     <TooltipTrigger
                       render={
-                        <button
-                          type="button"
-                          aria-label={`${originLabel}: ${fromTitle} → ${toTitle}`}
-                          className={`absolute z-10 -translate-x-1/2 -translate-y-1/2 cursor-pointer rounded-full border px-1.5 py-0.5 text-3xs leading-none font-medium tabular-nums shadow-xs transition-[opacity,background-color] ${visual.badgeClass} ${dimmed ? "opacity-45 hover:opacity-100" : "opacity-100"}`}
+                        <div
+                          className={`absolute z-10 inline-flex -translate-x-1/2 -translate-y-1/2 items-center rounded-full border text-3xs leading-none font-medium tabular-nums shadow-xs transition-[opacity,background-color] ${visual.badgeClass} ${dimmed ? "opacity-45 hover:opacity-100" : "opacity-100"}`}
                           style={{ left: geometry.labelX, top: geometry.labelY }}
-                          onClick={() => onSelectEdge(edge)}
                         >
-                          {isBidirectional ? `⇄ ${edge.count}` : edge.count}
-                        </button>
+                          <button
+                            type="button"
+                            aria-label={`${originLabel}: ${fromTitle} → ${toTitle}`}
+                            className="cursor-pointer rounded-full px-1.5 py-0.5"
+                            onClick={() => onSelectEdge(edge)}
+                          >
+                            {isBidirectional ? `⇄ ${edge.count}` : edge.count}
+                          </button>
+                          {removable && (
+                            <button
+                              type="button"
+                              aria-label={gt`Remove connection: ${fromTitle} → ${toTitle}`}
+                              className="mr-0.5 inline-flex size-3.5 cursor-pointer items-center justify-center rounded-full hover:bg-destructive/15 hover:text-destructive"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onRemoveEdge?.(edge);
+                              }}
+                            >
+                              <XIcon className="size-2.5" />
+                            </button>
+                          )}
+                        </div>
                       }
                     />
                     <TooltipPopup side="top">
@@ -956,7 +983,9 @@ export function GraphCanvas({
                           <p className="text-2xs text-muted-foreground">{cleanSummary}</p>
                         )}
                         <p className="text-2xs text-muted-foreground">
-                          {gt`Click to inspect shared context`}
+                          {removable
+                            ? gt`Click count to select target, or × to remove connection`
+                            : gt`Click to select target session`}
                         </p>
                       </div>
                     </TooltipPopup>
@@ -1085,6 +1114,10 @@ export function GraphCanvas({
                   onPointerUp={() => finishDrag()}
                   onLostPointerCapture={() => finishDrag()}
                   onClick={(event) => handleNodeClick(node, event)}
+                  onDoubleClick={() => {
+                    if (effectiveConnectMode) return;
+                    onOpen(node.key);
+                  }}
                 />
               );
             })}
