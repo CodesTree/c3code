@@ -25,11 +25,11 @@ Software Factory and AI Agent Manager are **one unified per-project workspace** 
 
 The workspace has **three tabs** per project:
 
-| Tab            | Purpose                                                                                                                                                                                                                                                                                                                   |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Dashboard**  | Per-project overview: active/recent sessions (owning agent, live status, worktree/branch), spend & token usage, and the **Distilled Inbox** (key Group Chat takeaways, task/sub-agent outputs, and actionable pause items).                                                                                               |
-| **Group Chat** | Live conversation between the user, the Foreman, and participating project agents—paired with Hermes-style collapsible agent cards listing each agent's nested sessions (both 1-on-1 and Factory-delegated). Start simply by talking to the Foreman or summoning agents with `&agent`; steer or command anytime.          |
-| **Agents**     | Manage **user-wide** and **project-specific** agent profiles in a Hermes-inspired settings view (**Who it is / How it thinks / What it can use / How it works on its own / Advanced**), click **`Chat with agent`** for unified 1-on-1 chat/tuning, expand each agent's session dropdown, and **Import / Export** agents. |
+| Tab            | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Dashboard**  | Per-project overview: active/recent sessions (owning agent, live status, worktree/branch), spend & token usage, and the **Distilled Inbox** (key Group Chat takeaways, task/sub-agent outputs, and actionable pause items).                                                                                                                                                                                                                                 |
+| **Group Chat** | Hermes-style multi-agent Group Chat rooms (ADR-0010, ADR-0011): manually create rooms with 2–6 agents, manage members, and message the group or address `&agent` / `&everyone`. Agents initialize in place directly on `ProviderAdapterV2` without spawning separate sidebar sessions, share a watermarked room transcript, hand off to peers (`↳ a asked b`), pass when silent (`(pass)`), and automatically settle (`✓ Settled: nobody had more to say`). |
+| **Agents**     | Manage **user-wide** and **project-specific** agent profiles in a Hermes-inspired settings view (**Who it is / How it thinks / What it can use / How it works on its own / Advanced**), click **`Chat with agent`** for unified 1-on-1 chat/tuning, expand each agent's session dropdown, and **Import / Export** agents.                                                                                                                                   |
 
 ### 2.2 Human-to-Agent Interaction & Hermes-Inspired Profiles
 
@@ -99,7 +99,9 @@ packages/contracts/src/workshop.ts (+ clientRpcPermissions.ts)
    ▼
 apps/server (Effect services using Effect.fn)
    ├── WorkshopAgentsService      (user/project profiles, SOUL/MEMORY/SKILL.md, import/export, 1-on-1 chats, opened-session index)
-   ├── WorkshopFactoryService     (project Group Chat, &agent routing, Foreman orchestration loop, inbox distillation, server pause gates)
+   ├── WorkshopGroupTurnRunner    (sessionless per-room warm ProviderAdapterV2 runtimes, no sidebar threads spawned)
+   ├── WorkshopGroupRoomsService  (Hermes multi-agent rooms: 2–6 members, watermarked delta prompts, &mention handoffs, (pass) settlement)
+   ├── WorkshopFactoryService     (project state, room orchestration, worktree delegation, inbox distillation, server pause gates)
    ├── WorkshopSessionGraph       (auto-wired live topology over native threads + Factory links)
    └── Reused Native C3 Services:
          • ThreadLaunchService / ThreadManagementService (sessions & isolated worktrees)
