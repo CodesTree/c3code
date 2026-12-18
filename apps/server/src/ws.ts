@@ -169,6 +169,8 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as WorkshopAgentsService from "./workshop/WorkshopAgentsService.ts";
 import * as WorkshopFactoryService from "./workshop/WorkshopFactoryService.ts";
+import * as WorkshopGroupRoomsService from "./workshop/WorkshopGroupRoomsService.ts";
+import * as WorkshopGroupTurnRunner from "./workshop/WorkshopGroupTurnRunner.ts";
 import * as WorkshopSessionGraph from "./workshop/WorkshopSessionGraph.ts";
 import { isWorkshopHostAuthorized } from "./workshop/workshopAuth.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -5036,7 +5038,18 @@ export const layer = Layer.unwrap(
     Layer.mergeAll(
       NpmRelease.layer,
       WorkshopAgentsService.layer,
-      WorkshopFactoryService.layer.pipe(Layer.provide(WorkshopAgentsService.layer)),
+      WorkshopFactoryService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            WorkshopAgentsService.layer,
+            WorkshopGroupRoomsService.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(WorkshopAgentsService.layer, WorkshopGroupTurnRunner.layer),
+              ),
+            ),
+          ),
+        ),
+      ),
       WorkshopSessionGraph.layer,
     ),
   ),

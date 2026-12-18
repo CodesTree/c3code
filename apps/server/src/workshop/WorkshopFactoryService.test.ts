@@ -28,10 +28,18 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import * as WorkshopAgentsService from "./WorkshopAgentsService.ts";
 import * as WorkshopFactoryService from "./WorkshopFactoryService.ts";
+import * as WorkshopGroupRoomsService from "./WorkshopGroupRoomsService.ts";
+import * as WorkshopGroupTurnRunner from "./WorkshopGroupTurnRunner.ts";
 
 function makeTestEnv(options?: {
   readonly turnStatus?: "running" | "completed";
   readonly measuredCostUsd?: number;
+  readonly onGroupTurn?: (
+    input: WorkshopGroupTurnRunner.WorkshopGroupTurnInput,
+  ) => Effect.Effect<
+    WorkshopGroupTurnRunner.WorkshopGroupTurnOutput,
+    WorkshopGroupTurnRunner.WorkshopGroupTurnError
+  >;
 }) {
   let turnStatus = options?.turnStatus ?? "running";
   let measuredCostUsd = options?.measuredCostUsd ?? 1.25;
@@ -225,15 +233,33 @@ function makeTestEnv(options?: {
     usageLayer,
   );
 
+  const groupTurnsSeen: WorkshopGroupTurnRunner.WorkshopGroupTurnInput[] = [];
+  const turnRunnerLayer = Layer.succeed(WorkshopGroupTurnRunner.WorkshopGroupTurnRunner, {
+    runTurn: (input: WorkshopGroupTurnRunner.WorkshopGroupTurnInput) =>
+      Effect.gen(function* () {
+        groupTurnsSeen.push(input);
+        if (options?.onGroupTurn) {
+          return yield* options.onGroupTurn(input);
+        }
+        return { text: "(pass)", interrupted: false };
+      }),
+    evictRoom: () => Effect.void,
+    evictMember: () => Effect.void,
+  });
+
   const agentsLayer = WorkshopAgentsService.layer.pipe(Layer.provide(baseLayer));
+  const roomsLayer = WorkshopGroupRoomsService.layer.pipe(
+    Layer.provide(Layer.mergeAll(baseLayer, agentsLayer, turnRunnerLayer)),
+  );
   const factoryLayer = WorkshopFactoryService.layer.pipe(
-    Layer.provide(Layer.merge(baseLayer, agentsLayer)),
+    Layer.provide(Layer.mergeAll(baseLayer, agentsLayer, roomsLayer)),
   );
 
   return {
-    layer: Layer.mergeAll(baseLayer, agentsLayer, factoryLayer),
+    layer: Layer.mergeAll(baseLayer, agentsLayer, roomsLayer, factoryLayer),
     launchedCalls,
     committedCalls,
+    groupTurnsSeen,
     setTurnStatus: (next: "running" | "completed") => {
       turnStatus = next;
     },
@@ -561,6 +587,140 @@ it.effect(
         })
         .pipe(Effect.flip);
       assert.strictEqual(capErr.reason, "budgetExceeded");
+    }).pipe(Effect.provide(env.layer));
+  },
+);
+
+it.effect(
+  "runs Hermes-style group chat rooms with inter-agent handoffs, settlement, member edits, and zero separate sidebar sessions",
+  () => {
+    let helperTurns = 0;
+    let hermesTurns = 0;
+    const env = makeTestEnv({
+      onGroupTurn: (input) =>
+        Effect.sync(() => {
+          if (input.agentName === "Helper1") {
+            helperTurns += 1;
+            if (helperTurns === 1) {
+              return { text: "Hi &hermes - sending a hello your way!", interrupted: false };
+            }
+            return { text: "(pass)", interrupted: false };
+          }
+          if (input.agentName === "Hermes") {
+            hermesTurns += 1;
+            if (hermesTurns === 1) {
+              return {
+                text: "Hi &helper1 - hello received! Ready to collaborate.",
+                interrupted: false,
+              };
+            }
+            return { text: "(pass)", interrupted: false };
+          }
+          return { text: "(pass)", interrupted: false };
+        }),
+    });
+
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const agents = yield* WorkshopAgentsService.WorkshopAgentsService;
+      const factory = yield* WorkshopFactoryService.WorkshopFactoryService;
+      const projectId = ProjectId.make("proj-1");
+
+      const createdHelper = yield* agents.handle({
+        action: {
+          type: "create",
+          scope: "project",
+          projectId,
+          name: "Helper1",
+          roleDescription: "Facilitates collaboration",
+          providerInstanceId: ProviderInstanceId.make("dev-replay"),
+          model: "builder-model",
+        },
+      });
+      const createdHermes = yield* agents.handle({
+        action: {
+          type: "create",
+          scope: "project",
+          projectId,
+          name: "Hermes",
+          roleDescription: "Architecture and backend partner",
+          providerInstanceId: ProviderInstanceId.make("dev-replay"),
+          model: "foreman-model",
+        },
+      });
+      const helperId = createdHelper.agent!.id;
+      const hermesId = createdHermes.agent!.id;
+
+      const createdRoom = yield* factory.handle({
+        action: {
+          type: "createGroupRoom",
+          projectId,
+          memberAgentIds: [helperId, hermesId],
+        },
+      });
+      const room = createdRoom.state.rooms[0]!;
+      assert.strictEqual(room.name, "Helper1, Hermes");
+      assert.strictEqual(room.members.length, 2);
+
+      yield* factory.handle({
+        action: {
+          type: "sendRoomMessage",
+          projectId,
+          roomId: room.id,
+          content: "send hi to each other",
+        },
+      });
+
+      const roomsService = yield* WorkshopGroupRoomsService.WorkshopGroupRoomsService;
+      yield* roomsService.awaitRoomIdle(room.id);
+      const latest = yield* factory.handle({ action: { type: "getState", projectId } });
+      const settledRoom = latest.state.rooms.find((r) => r.id === room.id)!;
+
+      assert.strictEqual(settledRoom.status, "settled");
+      // Sessionless Hermes architecture: ZERO separate sidebar C3 threads launched!
+      assert.strictEqual(env.launchedCalls.length, 0);
+
+      // Verify exact conversation flow: user -> helper1 -> handoff(hermes) -> hermes -> handoff(helper1) -> settled.
+      const kinds = settledRoom.events.map((ev) => ev.kind);
+      assert.deepStrictEqual(kinds, ["user", "member", "handoff", "member", "handoff", "settled"]);
+      assert.strictEqual(settledRoom.events[1]?.agentName, "Helper1");
+      assert.deepStrictEqual(settledRoom.events[2]?.askedSlugs, ["hermes"]);
+      assert.strictEqual(settledRoom.events[3]?.agentName, "Hermes");
+      assert.deepStrictEqual(settledRoom.events[4]?.askedSlugs, ["helper1"]);
+      assert.include(settledRoom.events[5]?.content ?? "", "Settled");
+
+      // Verify Hermes saw Helper1's greeting in its delta prompt!
+      const hermesPrompt = env.groupTurnsSeen.find((t) => t.agentName === "Hermes")?.prompt ?? "";
+      assert.include(hermesPrompt, "Hi &hermes - sending a hello your way!");
+      assert.include(hermesPrompt, "&helper1 (Helper1)");
+
+      // Manage members (add a third seated agent) + rename + delete room.
+      const updatedMembers = yield* factory.handle({
+        action: {
+          type: "updateGroupRoomMembers",
+          projectId,
+          roomId: room.id,
+          memberAgentIds: [helperId, hermesId, "starter-foreman"],
+        },
+      });
+      assert.strictEqual(updatedMembers.state.rooms[0]?.members.length, 3);
+
+      const renamed = yield* factory.handle({
+        action: {
+          type: "updateGroupRoomSettings",
+          projectId,
+          roomId: room.id,
+          name: "Core Squad",
+          purpose: "Coordinate feature planning",
+        },
+      });
+      assert.strictEqual(renamed.state.rooms[0]?.name, "Core Squad");
+      assert.strictEqual(renamed.state.rooms[0]?.purpose, "Coordinate feature planning");
+
+      const afterDelete = yield* factory.handle({
+        action: { type: "deleteGroupRoom", projectId, roomId: room.id },
+      });
+      assert.strictEqual(afterDelete.state.rooms.length, 0);
     }).pipe(Effect.provide(env.layer));
   },
 );

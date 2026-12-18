@@ -38,6 +38,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import * as WorkshopAgentsService from "./WorkshopAgentsService.ts";
+import * as WorkshopGroupRoomsService from "./WorkshopGroupRoomsService.ts";
 import { slugifyAgentName } from "./starterAgents.ts";
 
 interface ProjectSettingsRow {
@@ -190,6 +191,7 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const agentsService = yield* WorkshopAgentsService.WorkshopAgentsService;
+  const groupRooms = yield* WorkshopGroupRoomsService.WorkshopGroupRoomsService;
   const usageServiceOption = yield* Effect.serviceOption(UsageService.UsageService);
 
   const ensureProjectDefaults = Effect.fn("WorkshopFactoryService.ensureProjectDefaults")(
@@ -710,13 +712,14 @@ const make = Effect.gen(function* () {
     }));
 
     const spend = yield* computeSpendSummary(settings.maxSpendUsd);
+    const rooms = yield* groupRooms.listRooms(projectId, availableAgents);
     return {
       projectId,
       settings,
       roster,
       availableAgents,
       messages,
-      rooms: [],
+      rooms,
       sessions,
       inbox,
       spend,
@@ -784,6 +787,7 @@ const make = Effect.gen(function* () {
   const reconcileInterruptedOnStartup = Effect.fn(
     "WorkshopFactoryService.reconcileInterruptedOnStartup",
   )(function* () {
+    yield* groupRooms.reconcileRunningRoomsOnStartup;
     const runningProjects = yield* sql<{ readonly project_id: string }>`
       SELECT project_id FROM workshop_project_settings WHERE active_execution_status = 'running'
     `;
@@ -1315,6 +1319,81 @@ const make = Effect.gen(function* () {
         agentId: session.agentId,
         threadId: session.threadId,
       });
+      const state = yield* loadState(action.projectId);
+      return { state } satisfies WorkshopFactoryV2Result;
+    }
+
+    if (action.type === "createGroupRoom") {
+      yield* ensureProjectDefaults(action.projectId);
+      yield* groupRooms.createRoom({
+        projectId: action.projectId,
+        ...(action.name !== undefined ? { name: action.name } : {}),
+        memberAgentIds: action.memberAgentIds,
+        ...(action.purpose !== undefined ? { purpose: action.purpose } : {}),
+        ...(action.notes !== undefined ? { notes: action.notes } : {}),
+        ...(action.routingMode !== undefined ? { routingMode: action.routingMode } : {}),
+        ...(action.leadAgentId !== undefined ? { leadAgentId: action.leadAgentId } : {}),
+      });
+      const state = yield* loadState(action.projectId);
+      return { state } satisfies WorkshopFactoryV2Result;
+    }
+
+    if (action.type === "updateGroupRoomMembers") {
+      yield* ensureProjectDefaults(action.projectId);
+      yield* groupRooms.updateMembers({
+        projectId: action.projectId,
+        roomId: action.roomId,
+        memberAgentIds: action.memberAgentIds,
+      });
+      const state = yield* loadState(action.projectId);
+      return { state } satisfies WorkshopFactoryV2Result;
+    }
+
+    if (action.type === "updateGroupRoomSettings") {
+      yield* ensureProjectDefaults(action.projectId);
+      yield* groupRooms.updateSettings({
+        projectId: action.projectId,
+        roomId: action.roomId,
+        ...(action.name !== undefined ? { name: action.name } : {}),
+        ...(action.purpose !== undefined ? { purpose: action.purpose } : {}),
+        ...(action.notes !== undefined ? { notes: action.notes } : {}),
+        ...(action.routingMode !== undefined ? { routingMode: action.routingMode } : {}),
+        ...(action.leadAgentId !== undefined ? { leadAgentId: action.leadAgentId } : {}),
+      });
+      const state = yield* loadState(action.projectId);
+      return { state } satisfies WorkshopFactoryV2Result;
+    }
+
+    if (action.type === "deleteGroupRoom") {
+      yield* ensureProjectDefaults(action.projectId);
+      yield* groupRooms.deleteRoom(action.projectId, action.roomId);
+      const state = yield* loadState(action.projectId);
+      return { state } satisfies WorkshopFactoryV2Result;
+    }
+
+    if (action.type === "sendRoomMessage") {
+      const settings = yield* ensureProjectDefaults(action.projectId);
+      yield* enforceExecutionGates(action.projectId, settings);
+      yield* groupRooms.sendMessage({
+        projectId: action.projectId,
+        roomId: action.roomId,
+        content: action.content,
+      });
+      const state = yield* loadState(action.projectId);
+      return { state } satisfies WorkshopFactoryV2Result;
+    }
+
+    if (action.type === "stopRoomDiscussion") {
+      yield* ensureProjectDefaults(action.projectId);
+      yield* groupRooms.stopDiscussion(action.projectId, action.roomId);
+      const state = yield* loadState(action.projectId);
+      return { state } satisfies WorkshopFactoryV2Result;
+    }
+
+    if (action.type === "continueRoomDiscussion") {
+      const settings = yield* ensureProjectDefaults(action.projectId);
+      yield* enforceExecutionGates(action.projectId, settings);
+      yield* groupRooms.continueDiscussion(action.projectId, action.roomId);
       const state = yield* loadState(action.projectId);
       return { state } satisfies WorkshopFactoryV2Result;
     }
