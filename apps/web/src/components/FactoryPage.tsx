@@ -91,6 +91,12 @@ export default function FactoryPage() {
         return gt`Import source blocked: only HTTPS GitHub URLs and bounded local files are allowed.`;
       case "importFailed":
         return gt`Could not parse an agent profile from that source. Check SOUL.md or bundle format.`;
+      case "roomNotFound":
+        return gt`That group chat no longer exists.`;
+      case "roomBusy":
+        return gt`Wait for the active group discussion to finish or stop it first.`;
+      case "invalidRoomMembers":
+        return gt`A group chat must include between 2 and 6 active agents.`;
       default:
         return gt`Factory operation failed (${{ reason }}).`;
     }
@@ -140,6 +146,24 @@ export default function FactoryPage() {
       ? fetchProjectState(activeProject.environmentId, activeProject.projectId)
       : Promise.resolve(null),
   );
+
+  const hasRunningRoom = state?.rooms.some((room) => room.status === "running") ?? false;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll host state while a Hermes group chat discussion is actively running so replies appear live.
+  useEffect(() => {
+    if (!projectReloadKey || !hasRunningRoom) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void loadActiveProject().then((next) => {
+        if (!active || !next || !next.ok) return;
+        setState(next.state);
+      });
+    }, 1200);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [projectReloadKey, hasRunningRoom]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetch the active project's Factory V2 state from the host server when switching projects.
   useEffect(() => {
@@ -350,8 +374,6 @@ export default function FactoryPage() {
                   busy={busy || !allowed}
                   onFactoryAction={handleFactoryAction}
                   onAgentAction={handleAgentAction}
-                  onInspectThread={setInspectThreadId}
-                  onOpenNativeThread={handleOpenNativeThread}
                 />
               ) : (
                 <FactoryAgentsTab
