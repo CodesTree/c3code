@@ -18,6 +18,7 @@ import {
 import { useRef, useState } from "react";
 
 import { threadContextDropTargetProps, useThreadContextDrop } from "./chat/threadContextDrag";
+import { AGENT_COLOR_DOT_CLASS } from "./factory/agentColors";
 import {
   computeEdgeGeometry,
   computePreviewWire,
@@ -238,7 +239,11 @@ function GraphNodeCard({
       <span className="flex w-full items-center gap-1.5 text-xs text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">{node.project}</span>
         {agentBadge && (
-          <span className="shrink-0 truncate rounded bg-primary/10 px-1 py-0.5 text-2xs font-medium text-primary">
+          <span className="inline-flex shrink-0 items-center gap-1 truncate rounded bg-primary/10 px-1 py-0.5 text-2xs font-medium text-primary">
+            <span
+              aria-hidden="true"
+              className={`size-1.5 shrink-0 rounded-full ${AGENT_COLOR_DOT_CLASS[agentBadge.agentColor]}`}
+            />
             {agentBadge.agentName}
           </span>
         )}

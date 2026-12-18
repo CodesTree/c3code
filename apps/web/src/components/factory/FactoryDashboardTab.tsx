@@ -1,6 +1,7 @@
 import type {
   ProjectId,
   ThreadId,
+  WorkshopAgentSessionKind,
   WorkshopAgentSessionStatus,
   WorkshopFactoryV2Action,
   WorkshopFactoryV2State,
@@ -55,10 +56,28 @@ export function FactoryDashboardTab({
   readonly onOpenNativeThread: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
+  const [settingsSyncKey, setSettingsSyncKey] = useState(
+    `${projectId}:${state.settings.updatedAt}`,
+  );
   const [capDraft, setCapDraft] = useState(String(state.settings.maxSpendUsd));
   const [turnsDraft, setTurnsDraft] = useState(String(state.settings.maxAgentTurns));
   const [commitDrafts, setCommitDrafts] = useState<Record<string, string>>({});
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
+
+  const nextSettingsSyncKey = `${projectId}:${state.settings.updatedAt}`;
+  if (settingsSyncKey !== nextSettingsSyncKey) {
+    setSettingsSyncKey(nextSettingsSyncKey);
+    setCapDraft(String(state.settings.maxSpendUsd));
+    setTurnsDraft(String(state.settings.maxAgentTurns));
+  }
+
+  const sessionKindLabels: Record<WorkshopAgentSessionKind, string> = {
+    direct: gt`1-on-1`,
+    tuning: gt`1-on-1`,
+    coding: gt`Factory`,
+    general_subagent: gt`Sub-agent`,
+    review: gt`Review`,
+  };
 
   const gateLabels: Record<WorkshopPauseGateKind, string> = {
     external_action: gt`External action`,
@@ -382,6 +401,9 @@ export function FactoryDashboardTab({
                     </button>
                     <Badge size="sm" variant="outline">
                       {session.agentName}
+                    </Badge>
+                    <Badge size="sm" variant="secondary">
+                      {sessionKindLabels[session.kind]}
                     </Badge>
                     <Badge size="sm" variant={sessionStatusVariant(session.status)}>
                       {sessionStatusLabels[session.status]}
