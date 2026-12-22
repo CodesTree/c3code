@@ -85,6 +85,7 @@ export function FactoryDashboardTab({
     loop_limit: gt`Loop limit`,
     product_decision: gt`Product decision`,
     recovery: gt`Crash recovery`,
+    escalation: gt`Permission escalation`,
   };
 
   const sessionStatusLabels: Record<WorkshopAgentSessionStatus, string> = {
@@ -225,7 +226,7 @@ export function FactoryDashboardTab({
               size="xs"
               variant="outline"
               disabled={busy}
-              onClick={() => void onFactoryAction({ type: "syncSessions", projectId })}
+              onClick={() => void onFactoryAction({ type: "getState", projectId })}
             >
               <RefreshCwIcon />
               {gt`Sync live status`}

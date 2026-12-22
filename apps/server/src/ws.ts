@@ -172,6 +172,7 @@ import * as WorkshopFactoryService from "./workshop/WorkshopFactoryService.ts";
 import * as WorkshopGroupRoomsService from "./workshop/WorkshopGroupRoomsService.ts";
 import * as WorkshopGroupTurnRunner from "./workshop/WorkshopGroupTurnRunner.ts";
 import * as WorkshopSessionGraph from "./workshop/WorkshopSessionGraph.ts";
+import * as WorkshopWorkflowService from "./workshop/WorkshopWorkflowService.ts";
 import { isWorkshopHostAuthorized } from "./workshop/workshopAuth.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -5035,22 +5036,26 @@ export const layer = Layer.unwrap(
   }),
 ).pipe(
   Layer.provide(
-    Layer.mergeAll(
-      NpmRelease.layer,
-      WorkshopAgentsService.layer,
-      WorkshopFactoryService.layer.pipe(
+    (() => {
+      // Hoist shared Workshop services once so rooms, workflows, and agents share a single runtime instance.
+      const workshopAgentsLayer = WorkshopAgentsService.layer;
+      const workshopGroupRoomsLayer = WorkshopGroupRoomsService.layer.pipe(
+        Layer.provide(Layer.mergeAll(workshopAgentsLayer, WorkshopGroupTurnRunner.layer)),
+      );
+      const workshopWorkflowsLayer = WorkshopWorkflowService.layer.pipe(
+        Layer.provide(Layer.mergeAll(workshopAgentsLayer, workshopGroupRoomsLayer)),
+      );
+      const workshopFactoryLayer = WorkshopFactoryService.layer.pipe(
         Layer.provide(
-          Layer.mergeAll(
-            WorkshopAgentsService.layer,
-            WorkshopGroupRoomsService.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(WorkshopAgentsService.layer, WorkshopGroupTurnRunner.layer),
-              ),
-            ),
-          ),
+          Layer.mergeAll(workshopAgentsLayer, workshopGroupRoomsLayer, workshopWorkflowsLayer),
         ),
-      ),
-      WorkshopSessionGraph.layer,
-    ),
+      );
+      return Layer.mergeAll(
+        NpmRelease.layer,
+        workshopAgentsLayer,
+        workshopFactoryLayer,
+        WorkshopSessionGraph.layer,
+      );
+    })(),
   ),
 );

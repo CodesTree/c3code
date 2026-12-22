@@ -528,6 +528,19 @@ export const WorkshopInboxItemStatus = Schema.Literals([
 ]);
 export type WorkshopInboxItemStatus = typeof WorkshopInboxItemStatus.Type;
 
+export const WorkshopLearningProposalTarget = Schema.Literals(["memory", "user", "skill"]);
+export type WorkshopLearningProposalTarget = typeof WorkshopLearningProposalTarget.Type;
+
+export const WorkshopLearningProposal = Schema.Struct({
+  target: WorkshopLearningProposalTarget,
+  agentId: Id,
+  slug: Schema.optional(SkillSlug),
+  mode: Schema.Literals(["append", "replace"]),
+  content: MarkdownDoc,
+  securityFindings: Schema.optional(Schema.Array(WorkshopImportSecurityFinding)),
+});
+export type WorkshopLearningProposal = typeof WorkshopLearningProposal.Type;
+
 export const WorkshopInboxItem = Schema.Struct({
   id: Id,
   projectId: ProjectId,
@@ -539,10 +552,87 @@ export const WorkshopInboxItem = Schema.Struct({
   agentId: Schema.NullOr(Id),
   agentName: Schema.NullOr(ShortText),
   threadId: Schema.NullOr(ThreadId),
+  learningProposal: Schema.optional(Schema.NullOr(WorkshopLearningProposal)),
   createdAt: Schema.String,
   decidedAt: Schema.NullOr(Schema.String),
 });
 export type WorkshopInboxItem = typeof WorkshopInboxItem.Type;
+
+export const WorkshopWorkflowTemplateKey = Schema.Literals([
+  "feature-delivery",
+  "bugfix-triage",
+  "scheduled-audit",
+]);
+export type WorkshopWorkflowTemplateKey = typeof WorkshopWorkflowTemplateKey.Type;
+
+export const WorkshopWorkflowStatus = Schema.Literals([
+  "running",
+  "paused",
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+]);
+export type WorkshopWorkflowStatus = typeof WorkshopWorkflowStatus.Type;
+
+export const WorkshopWorkflowStepKind = Schema.Literals([
+  "evaluate",
+  "diagnose",
+  "build",
+  "verify",
+  "review",
+  "deliver",
+  "distill",
+  "inspect",
+]);
+export type WorkshopWorkflowStepKind = typeof WorkshopWorkflowStepKind.Type;
+
+export const WorkshopWorkflowStepStatus = Schema.Literals([
+  "pending",
+  "running",
+  "completed",
+  "failed",
+  "skipped",
+  "paused",
+  "cancelled",
+]);
+export type WorkshopWorkflowStepStatus = typeof WorkshopWorkflowStepStatus.Type;
+
+export const WorkshopWorkflowStepRun = Schema.Struct({
+  id: Id,
+  workflowRunId: Id,
+  stepKey: ShortText,
+  stepKind: WorkshopWorkflowStepKind,
+  agentId: Schema.NullOr(Id),
+  agentName: Schema.NullOr(ShortText),
+  threadId: Schema.NullOr(ThreadId),
+  worktreePath: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1024))),
+  branch: Schema.NullOr(ShortText),
+  checkpointRef: Schema.NullOr(ShortText),
+  status: WorkshopWorkflowStepStatus,
+  attempt: NonNegativeInt,
+  summary: MediumText,
+  error: Schema.NullOr(MediumText),
+  startedAt: Schema.NullOr(Schema.String),
+  completedAt: Schema.NullOr(Schema.String),
+});
+export type WorkshopWorkflowStepRun = typeof WorkshopWorkflowStepRun.Type;
+
+export const WorkshopWorkflowRun = Schema.Struct({
+  id: Id,
+  projectId: ProjectId,
+  templateKey: WorkshopWorkflowTemplateKey,
+  sourceRoomId: Schema.NullOr(Id),
+  title: ShortText,
+  goal: BoundedText,
+  status: WorkshopWorkflowStatus,
+  currentStepKey: Schema.NullOr(ShortText),
+  hopCount: NonNegativeInt,
+  steps: Schema.Array(WorkshopWorkflowStepRun),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+export type WorkshopWorkflowRun = typeof WorkshopWorkflowRun.Type;
 
 export const WorkshopProjectExecutionStatus = Schema.Literals([
   "idle",
@@ -592,6 +682,7 @@ export const WorkshopFactoryV2State = Schema.Struct({
   availableAgents: Schema.Array(WorkshopAgentProfile),
   messages: Schema.Array(WorkshopGroupMessage),
   rooms: Schema.Array(WorkshopGroupRoom),
+  workflows: Schema.Array(WorkshopWorkflowRun),
   sessions: Schema.Array(WorkshopAgentSessionRecord),
   inbox: Schema.Array(WorkshopInboxItem),
   spend: WorkshopSpendSummary,
@@ -622,10 +713,41 @@ const WorkshopFactoryV2Action = Schema.Union([
     verifyCommand: Schema.optional(Schema.NullOr(MediumText)),
   }),
   Schema.Struct({
-    type: Schema.Literal("sendGroupMessage"),
+    type: Schema.Literal("startWorkflow"),
     projectId: ProjectId,
-    content: BoundedText,
-    targetAgentId: Schema.optional(Schema.NullOr(Id)),
+    templateKey: WorkshopWorkflowTemplateKey,
+    title: Schema.optional(ShortText),
+    goal: BoundedText,
+    sourceRoomId: Schema.optional(Schema.NullOr(Id)),
+    targetAgentIds: Schema.optional(Schema.Array(Id).check(Schema.isMaxLength(6))),
+    skipEvaluator: Schema.optional(Schema.Boolean),
+    enableSimplifierReview: Schema.optional(Schema.Boolean),
+    enableDistill: Schema.optional(Schema.Boolean),
+    maxRetries: Schema.optional(
+      Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(5)),
+    ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("startWorkflowFromRoom"),
+    projectId: ProjectId,
+    roomId: Id,
+    templateKey: Schema.optional(WorkshopWorkflowTemplateKey),
+    goal: Schema.optional(BoundedText),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("cancelWorkflow"),
+    projectId: ProjectId,
+    workflowRunId: Id,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("resumeWorkflow"),
+    projectId: ProjectId,
+    workflowRunId: Id,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("archiveWorktree"),
+    projectId: ProjectId,
+    sessionId: Id,
   }),
   Schema.Struct({
     type: Schema.Literal("delegateToAgent"),
@@ -662,10 +784,6 @@ const WorkshopFactoryV2Action = Schema.Union([
     projectId: ProjectId,
     sessionId: Id,
     commitMessage: ShortText,
-  }),
-  Schema.Struct({
-    type: Schema.Literal("syncSessions"),
-    projectId: ProjectId,
   }),
   Schema.Struct({
     type: Schema.Literal("pauseExecution"),
