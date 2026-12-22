@@ -1,32 +1,21 @@
 import {
   CommandId,
   MessageId,
-  NonNegativeInt,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  UsageDay,
-  WorkshopAgentActions,
-  WorkshopAgentLimits,
   WorkshopAgentsError,
   type ModelSelection,
-  type UsageBucket,
-  type WorkshopAgentAskPolicy,
-  type WorkshopAgentColor,
-  type WorkshopAgentConversationStyle,
   type WorkshopAgentProfile,
-  type WorkshopAgentScope,
   type WorkshopAgentSessionKind,
   type WorkshopAgentSessionRecord,
   type WorkshopAgentSessionStatus,
   type WorkshopAgentSkill,
-  type WorkshopAgentSkillIndex,
-  type WorkshopAgentUsageSummary,
-  type WorkshopAgentWorktreePolicy,
   type WorkshopAgentsRequest,
   type WorkshopAgentsResult,
-  type WorkshopStarterAgentKey,
 } from "@t3tools/contracts";
+import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
+import { modelSelectionCommandType } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -38,12 +27,13 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as ServerConfig from "../config.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as UsageService from "../usage/UsageService.ts";
+import * as WorkshopAgentCatalog from "./WorkshopAgentCatalog.ts";
+import * as WorkshopExecutionPolicy from "./WorkshopExecutionPolicy.ts";
 import {
   buildAgentExportBundle,
   previewFromFiles,
@@ -51,41 +41,11 @@ import {
   previewLocalPathImport,
 } from "./agentImportExport.ts";
 import {
-  EMPTY_AGENT_LIMITS,
-  STARTER_AGENTS,
-  buildAgentContextPreamble,
-  defaultAgentActions,
   isSafeIdentifier,
   parseSkillFrontmatter,
   sanitizeAgentActions,
   slugifyAgentName,
 } from "./starterAgents.ts";
-
-interface AgentRow {
-  readonly id: string;
-  readonly scope: WorkshopAgentScope;
-  readonly project_id: string | null;
-  readonly slug: string;
-  readonly name: string;
-  readonly role_description: string;
-  readonly color: WorkshopAgentColor;
-  readonly conversation_style: WorkshopAgentConversationStyle;
-  readonly is_starter: number;
-  readonly starter_key: WorkshopStarterAgentKey | null;
-  readonly is_active: number;
-  readonly provider_instance_id: string | null;
-  readonly model: string | null;
-  readonly model_options_json: string | null;
-  readonly tuning_thread_id: string | null;
-  readonly disabled_skills_json: string;
-  readonly actions_json: string;
-  readonly mcp_servers_json: string | null;
-  readonly ask_before_acting: WorkshopAgentAskPolicy;
-  readonly worktree_policy: WorkshopAgentWorktreePolicy;
-  readonly limits_json: string;
-  readonly created_at: string;
-  readonly updated_at: string;
-}
 
 interface SessionRow {
   readonly id: string;
@@ -115,35 +75,6 @@ const decodeModelOptions = Schema.decodeUnknownEffect(
     ),
   ),
 );
-const StringArrayJson = Schema.fromJsonString(Schema.Array(Schema.String));
-const AgentActionsJson = Schema.fromJsonString(WorkshopAgentActions);
-const AgentLimitsJson = Schema.fromJsonString(WorkshopAgentLimits);
-const decodeStringArray = Schema.decodeUnknownOption(StringArrayJson);
-const encodeStringArrayJson = Schema.encodeEffect(StringArrayJson);
-const encodeActionsJson = Schema.encodeEffect(AgentActionsJson);
-const encodeLimitsJson = Schema.encodeEffect(AgentLimitsJson);
-const decodePartialActions = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      fileEdits: Schema.optional(Schema.Boolean),
-      shellCommands: Schema.optional(Schema.Boolean),
-      webSearch: Schema.optional(Schema.Boolean),
-      browserPreview: Schema.optional(Schema.Boolean),
-      gitLocalCommit: Schema.optional(Schema.Boolean),
-      subagentSpawn: Schema.optional(Schema.Boolean),
-    }),
-  ),
-);
-const decodePartialLimits = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      maxSpendUsd: Schema.optional(Schema.NullOr(Schema.Number)),
-      maxTokens: Schema.optional(Schema.NullOr(NonNegativeInt)),
-      maxRetries: Schema.optional(Schema.NullOr(NonNegativeInt)),
-      maxTurns: Schema.optional(Schema.NullOr(NonNegativeInt)),
-    }),
-  ),
-);
 
 const unavailable = new WorkshopAgentsError({ reason: "unavailable" });
 const mapToAgentsError = Effect.mapError((error: unknown) =>
@@ -153,114 +84,6 @@ const invalidInput = new WorkshopAgentsError({ reason: "invalidInput" });
 const modelUnassigned = new WorkshopAgentsError({ reason: "agentModelUnassigned" });
 const providerUnavailable = new WorkshopAgentsError({ reason: "providerUnavailable" });
 const cannotDeleteStarter = new WorkshopAgentsError({ reason: "cannotDeleteStarter" });
-
-function parseDisabledSkills(raw: string): Set<string> {
-  const decoded = decodeStringArray(raw);
-  return new Set(Option.isSome(decoded) ? decoded.value : []);
-}
-
-function parseEnabledMcpServers(raw: string | null): readonly string[] | null {
-  if (raw === null) return null;
-  const decoded = decodeStringArray(raw);
-  return Option.isSome(decoded) ? decoded.value : null;
-}
-
-function parseActions(
-  raw: string,
-  starterKey: WorkshopStarterAgentKey | null,
-): WorkshopAgentActions {
-  const decoded = decodePartialActions(raw);
-  return sanitizeAgentActions(Option.isSome(decoded) ? decoded.value : null, starterKey);
-}
-
-function parseLimits(raw: string): WorkshopAgentLimits {
-  const decoded = decodePartialLimits(raw);
-  if (Option.isNone(decoded)) return EMPTY_AGENT_LIMITS;
-  return {
-    maxSpendUsd: decoded.value.maxSpendUsd ?? null,
-    maxTokens: decoded.value.maxTokens ?? null,
-    maxRetries: decoded.value.maxRetries ?? null,
-    maxTurns: decoded.value.maxTurns ?? null,
-  };
-}
-
-function normalizeLimits(limits: WorkshopAgentLimits | undefined): WorkshopAgentLimits {
-  if (!limits) return EMPTY_AGENT_LIMITS;
-  return {
-    maxSpendUsd:
-      limits.maxSpendUsd !== null && Number.isFinite(limits.maxSpendUsd) && limits.maxSpendUsd >= 0
-        ? limits.maxSpendUsd
-        : null,
-    maxTokens: limits.maxTokens,
-    maxRetries: limits.maxRetries,
-    maxTurns: limits.maxTurns,
-  };
-}
-
-function formatUsageDay(dt: DateTime.Utc): UsageDay {
-  return UsageDay.make(DateTime.formatIsoDateUtc(dt));
-}
-
-function buildAgentUsageSummary(
-  model: string | null,
-  openedSessions: readonly WorkshopAgentSessionRecord[],
-  usageBuckets: readonly UsageBucket[] | null,
-): WorkshopAgentUsageSummary {
-  const directSessionCount = openedSessions.filter(
-    (session) => session.kind === "direct" || session.kind === "tuning",
-  ).length;
-  const factorySessionCount = openedSessions.length - directSessionCount;
-
-  if (!model || !usageBuckets || usageBuckets.length === 0) {
-    return {
-      sessionCount: NonNegativeInt.make(openedSessions.length),
-      directSessionCount: NonNegativeInt.make(directSessionCount),
-      factorySessionCount: NonNegativeInt.make(factorySessionCount),
-      measuredCostUsd: 0,
-      estimatedCostUsd: 0,
-      totalInputTokens: NonNegativeInt.make(0),
-      totalOutputTokens: NonNegativeInt.make(0),
-      pricingStatus: "unavailable",
-    };
-  }
-
-  const normalizedModel = model.trim().toLowerCase();
-  let measuredCostUsd = 0;
-  let estimatedCostUsd = 0;
-  let totalInputTokens = 0;
-  let totalOutputTokens = 0;
-  for (const bucket of usageBuckets) {
-    if (bucket.model.trim().toLowerCase() !== normalizedModel) continue;
-    if (bucket.costSource === "providerReported") {
-      measuredCostUsd += bucket.costUsd;
-    } else if (bucket.costSource === "modelPriced") {
-      estimatedCostUsd += bucket.costUsd;
-    }
-    totalInputTokens +=
-      bucket.totals.uncachedInputTokens +
-      bucket.totals.cachedInputTokens +
-      bucket.totals.cacheCreationTokens;
-    totalOutputTokens += bucket.totals.outputTokens;
-  }
-
-  const pricingStatus =
-    measuredCostUsd > 0 && estimatedCostUsd === 0
-      ? "measured"
-      : estimatedCostUsd > 0 || measuredCostUsd > 0
-        ? "estimated"
-        : "unavailable";
-
-  return {
-    sessionCount: NonNegativeInt.make(openedSessions.length),
-    directSessionCount: NonNegativeInt.make(directSessionCount),
-    factorySessionCount: NonNegativeInt.make(factorySessionCount),
-    measuredCostUsd: Math.round(measuredCostUsd * 10_000) / 10_000,
-    estimatedCostUsd: Math.round(estimatedCostUsd * 10_000) / 10_000,
-    totalInputTokens: NonNegativeInt.make(Math.max(0, Math.round(totalInputTokens))),
-    totalOutputTokens: NonNegativeInt.make(Math.max(0, Math.round(totalOutputTokens))),
-    pricingStatus,
-  };
-}
 
 function emptyResult(overrides: Partial<WorkshopAgentsResult> = {}): WorkshopAgentsResult {
   return {
@@ -273,6 +96,17 @@ function emptyResult(overrides: Partial<WorkshopAgentsResult> = {}): WorkshopAge
     exportedBundle: null,
     ...overrides,
   };
+}
+
+function modelSelectionsMatch(a: ModelSelection, b: ModelSelection): boolean {
+  if (a.instanceId !== b.instanceId || a.model !== b.model) return false;
+  const aOpts = a.options ?? [];
+  const bOpts = b.options ?? [];
+  if (aOpts.length !== bOpts.length) return false;
+  return aOpts.every((opt, idx) => {
+    const other = bOpts[idx];
+    return other !== undefined && opt.id === other.id && opt.value === other.value;
+  });
 }
 
 export class WorkshopAgentsService extends Context.Service<
@@ -325,110 +159,15 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const config = yield* ServerConfig.ServerConfig;
   const random = yield* SecureRandom.SecureRandom;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-  const usageServiceOption = yield* Effect.serviceOption(UsageService.UsageService);
+  const orchestratorOption = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
+  const catalog = yield* WorkshopAgentCatalog.WorkshopAgentCatalog;
+  const policy = yield* WorkshopExecutionPolicy.WorkshopExecutionPolicy;
   const httpClientOption = yield* Effect.serviceOption(HttpClient.HttpClient);
-
-  const agentsRootDir = path.resolve(config.stateDir, "workshop", "agents");
-
-  const assertContained = (candidate: string) => {
-    const resolved = path.resolve(candidate);
-    const rel = path.relative(agentsRootDir, resolved);
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
-      return Effect.fail(invalidInput);
-    }
-    return Effect.succeed(resolved);
-  };
-
-  const agentDirFor = (row: Pick<AgentRow, "id" | "scope" | "project_id">) => {
-    if (!isSafeIdentifier(row.id)) return Effect.fail(invalidInput);
-    if (row.scope === "project") {
-      if (!row.project_id || !isSafeIdentifier(row.project_id)) return Effect.fail(invalidInput);
-      return assertContained(path.join(agentsRootDir, "projects", row.project_id, row.id));
-    }
-    return assertContained(path.join(agentsRootDir, "user", row.id));
-  };
-
-  // User-wide agents keep per-project memory isolated under each project's directory.
-  const memoryPathFor = (
-    row: Pick<AgentRow, "id" | "scope" | "project_id">,
-    activeProjectId: ProjectId | null,
-    agentDir: string,
-  ) => {
-    if (row.scope === "user" && activeProjectId !== null) {
-      if (!isSafeIdentifier(activeProjectId)) return Effect.fail(invalidInput);
-      return assertContained(
-        path.join(agentsRootDir, "projects", activeProjectId, "memory", `${row.id}.md`),
-      );
-    }
-    return assertContained(path.join(agentDir, "MEMORY.md"));
-  };
-
-  const readFileIfExists = Effect.fn("WorkshopAgentsService.readFileIfExists")(function* (
-    filePath: string,
-  ) {
-    const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false));
-    if (!exists) return "";
-    return yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
-  });
-
-  const writeMarkdownFile = Effect.fn("WorkshopAgentsService.writeMarkdownFile")(
-    function* (filePath: string, content: string) {
-      yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
-      yield* fs.writeFileString(filePath, content);
-    },
-    Effect.mapError(() => unavailable),
-  );
-
-  const readUsageBuckets = Effect.fn("WorkshopAgentsService.readUsageBuckets")(function* () {
-    if (Option.isNone(usageServiceOption)) return null;
-    const nowUtc = yield* DateTime.now;
-    const sinceUtc = DateTime.subtract(nowUtc, { days: 30 });
-    const summary = yield* usageServiceOption.value
-      .readSummary({
-        sinceDay: formatUsageDay(sinceUtc),
-        untilDay: formatUsageDay(nowUtc),
-        timeZone: "UTC",
-        provisional: true,
-        maxStaleMs: 60_000,
-      })
-      .pipe(Effect.option);
-    return Option.isSome(summary) ? summary.value.buckets : null;
-  });
-
-  const listSkillIndexes = Effect.fn("WorkshopAgentsService.listSkillIndexes")(function* (
-    agentDir: string,
-    disabledSlugs: ReadonlySet<string>,
-  ) {
-    const skillsDir = yield* assertContained(path.join(agentDir, "skills"));
-    const exists = yield* fs.exists(skillsDir).pipe(Effect.orElseSucceed(() => false));
-    if (!exists) return [] as WorkshopAgentSkillIndex[];
-    const entries = yield* fs
-      .readDirectory(skillsDir)
-      .pipe(Effect.orElseSucceed(() => [] as string[]));
-    const indexes: WorkshopAgentSkillIndex[] = [];
-    for (const slug of entries.toSorted()) {
-      if (!isSafeIdentifier(slug)) continue;
-      const skillFile = yield* assertContained(path.join(skillsDir, slug, "SKILL.md"));
-      const fileExists = yield* fs.exists(skillFile).pipe(Effect.orElseSucceed(() => false));
-      if (!fileExists) continue;
-      const raw = yield* readFileIfExists(skillFile);
-      const parsed = parseSkillFrontmatter(raw, slug);
-      indexes.push({
-        slug,
-        name: parsed.name,
-        description: parsed.description,
-        filePath: skillFile,
-        enabled: !disabledSlugs.has(slug),
-      });
-    }
-    return indexes;
-  });
 
   const validateProviderModel = Effect.fn("WorkshopAgentsService.validateProviderModel")(function* (
     providerInstanceId: ProviderInstanceId | null,
@@ -486,26 +225,24 @@ const make = Effect.gen(function* () {
   );
 
   const hydrateAgentProfile = Effect.fn("WorkshopAgentsService.hydrateAgentProfile")(function* (
-    row: AgentRow,
+    row: WorkshopAgentCatalog.WorkshopAgentRow,
     activeProjectId: ProjectId | null,
-    usageBuckets: readonly UsageBucket[] | null,
   ) {
-    const agentDir = yield* agentDirFor(row);
-    const soulPath = yield* assertContained(path.join(agentDir, "SOUL.md"));
-    const userPath = yield* assertContained(path.join(agentDir, "USER.md"));
-    const memoryPath = yield* memoryPathFor(row, activeProjectId, agentDir);
-    const disabledSlugs = parseDisabledSkills(row.disabled_skills_json);
-    const [soulMarkdown, userMarkdown, memoryMarkdown, skills, openedSessions] = yield* Effect.all([
-      readFileIfExists(soulPath),
-      readFileIfExists(userPath),
-      readFileIfExists(memoryPath),
-      listSkillIndexes(agentDir, disabledSlugs),
+    const [files, openedSessions, directThreadId] = yield* Effect.all([
+      catalog.loadProfileFiles(row, activeProjectId),
       listOpenedSessionsForAgent(row.id, activeProjectId),
+      activeProjectId !== null
+        ? catalog.getDirectChatThreadId(row.id, activeProjectId)
+        : Effect.succeed(row.tuning_thread_id ? ThreadId.make(row.tuning_thread_id) : null),
     ]);
-    const actions = parseActions(row.actions_json, row.starter_key);
-    const enabledMcpServers = parseEnabledMcpServers(row.mcp_servers_json);
-    const limits = parseLimits(row.limits_json);
-    const usage = buildAgentUsageSummary(row.model, openedSessions, usageBuckets);
+    const actions = WorkshopAgentCatalog.parseAgentActions(row.actions_json, row.starter_key);
+    const enabledMcpServers = WorkshopAgentCatalog.parseEnabledMcpServers(row.mcp_servers_json);
+    const limits = WorkshopAgentCatalog.parseAgentLimits(row.limits_json);
+    const usage = yield* policy.computeAgentUsageSummary({
+      agentId: row.id,
+      projectId: activeProjectId,
+      openedSessions,
+    });
     return {
       id: row.id,
       scope: row.scope,
@@ -523,122 +260,47 @@ const make = Effect.gen(function* () {
         : null,
       model: row.model,
       modelOptionsJson: row.model_options_json,
-      tuningThreadId: row.tuning_thread_id ? ThreadId.make(row.tuning_thread_id) : null,
+      tuningThreadId: directThreadId,
       actions,
       enabledMcpServers,
       askBeforeActing: row.ask_before_acting,
       worktreePolicy: row.worktree_policy,
       limits,
       usage,
-      soulMarkdown,
-      userMarkdown,
-      memoryMarkdown,
-      skills,
+      soulMarkdown: files.soulMarkdown,
+      userMarkdown: files.userMarkdown,
+      memoryMarkdown: files.memoryMarkdown,
+      skills: files.skills,
       openedSessions,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     } satisfies WorkshopAgentProfile;
   });
 
-  const loadAgentRow = Effect.fn("WorkshopAgentsService.loadAgentRow")(function* (agentId: string) {
-    const [row] = yield* sql<AgentRow>`
-      SELECT id, scope, project_id, slug, name, role_description, color, conversation_style,
-        is_starter, starter_key, is_active, provider_instance_id, model, model_options_json,
-        tuning_thread_id, disabled_skills_json, actions_json, mcp_servers_json,
-        ask_before_acting, worktree_policy, limits_json, created_at, updated_at
-      FROM workshop_agents
-      WHERE id = ${agentId}
-    `.pipe(Effect.mapError(() => unavailable));
-    if (!row) return yield* unavailable;
-    return row;
-  });
-
-  const ensureStarterAgents = Effect.fn("WorkshopAgentsService.ensureStarterAgents")(function* () {
-    const now = DateTime.formatIso(yield* DateTime.now);
-    for (const starter of STARTER_AGENTS) {
-      const [existing] = yield* sql<{ readonly id: string; readonly actions_json: string }>`
-          SELECT id, actions_json FROM workshop_agents WHERE starter_key = ${starter.starterKey}
-        `;
-      const defaultActionsJson = yield* encodeActionsJson(defaultAgentActions(starter.starterKey));
-      if (!existing) {
-        yield* sql`
-            INSERT OR IGNORE INTO workshop_agents(
-              id, scope, project_id, slug, name, role_description, color, conversation_style,
-              is_starter, starter_key, is_active, provider_instance_id, model, model_options_json,
-              tuning_thread_id, disabled_skills_json, actions_json, mcp_servers_json,
-              ask_before_acting, worktree_policy, limits_json, created_at, updated_at
-            )
-            VALUES(
-              ${starter.id}, 'user', NULL, ${starter.slug}, ${starter.name},
-              ${starter.roleDescription}, ${starter.color}, ${starter.conversationStyle},
-              1, ${starter.starterKey}, 1, NULL, NULL, NULL, NULL,
-              '[]', ${defaultActionsJson}, NULL, 'smart', 'isolated', '{}', ${now}, ${now}
-            )
-          `;
-      } else if (existing.actions_json === "{}") {
-        // Backfill distinct starter colors, styles, and action defaults for databases upgraded from 148.
-        yield* sql`
-            UPDATE workshop_agents
-            SET color = ${starter.color},
-                conversation_style = ${starter.conversationStyle},
-                actions_json = ${defaultActionsJson}
-            WHERE id = ${existing.id}
-          `;
-      }
-      const agentId = existing?.id ?? starter.id;
-      const agentDir = yield* assertContained(path.join(agentsRootDir, "user", agentId));
-      const soulPath = yield* assertContained(path.join(agentDir, "SOUL.md"));
-      const soulExists = yield* fs.exists(soulPath).pipe(Effect.orElseSucceed(() => false));
-      if (!soulExists) {
-        yield* writeMarkdownFile(soulPath, starter.soulMarkdown);
-      }
-    }
-  }, mapToAgentsError);
-
   const listAgents = Effect.fn("WorkshopAgentsService.listAgents")(function* (
     projectId: ProjectId | null,
   ) {
-    yield* ensureStarterAgents();
-    const rows = projectId
-      ? yield* sql<AgentRow>`
-            SELECT id, scope, project_id, slug, name, role_description, color, conversation_style,
-              is_starter, starter_key, is_active, provider_instance_id, model, model_options_json,
-              tuning_thread_id, disabled_skills_json, actions_json, mcp_servers_json,
-              ask_before_acting, worktree_policy, limits_json, created_at, updated_at
-            FROM workshop_agents
-            WHERE scope = 'user' OR project_id = ${projectId}
-            ORDER BY is_starter DESC, scope ASC, name ASC
-          `
-      : yield* sql<AgentRow>`
-            SELECT id, scope, project_id, slug, name, role_description, color, conversation_style,
-              is_starter, starter_key, is_active, provider_instance_id, model, model_options_json,
-              tuning_thread_id, disabled_skills_json, actions_json, mcp_servers_json,
-              ask_before_acting, worktree_policy, limits_json, created_at, updated_at
-            FROM workshop_agents
-            WHERE scope = 'user'
-            ORDER BY is_starter DESC, name ASC
-          `;
-    const usageBuckets = yield* readUsageBuckets();
-    return yield* Effect.forEach(rows, (row) => hydrateAgentProfile(row, projectId, usageBuckets));
+    yield* catalog.ensureStarterAgents;
+    const rows = yield* catalog.listAgentRows(projectId);
+    return yield* Effect.forEach(rows, (row) => hydrateAgentProfile(row, projectId));
   }, mapToAgentsError);
 
   const getAgentProfile = Effect.fn("WorkshopAgentsService.getAgentProfile")(function* (
     agentId: string,
     projectId: ProjectId | null,
   ) {
-    yield* ensureStarterAgents();
-    const row = yield* loadAgentRow(agentId);
+    yield* catalog.ensureStarterAgents;
+    const row = yield* catalog.loadAgentRow(agentId);
     if (row.scope === "project" && projectId !== null && row.project_id !== projectId) {
       return yield* unavailable;
     }
-    const usageBuckets = yield* readUsageBuckets();
-    return yield* hydrateAgentProfile(row, projectId, usageBuckets);
+    return yield* hydrateAgentProfile(row, projectId);
   }, mapToAgentsError);
 
   const resolveAgentModelSelection = Effect.fn("WorkshopAgentsService.resolveAgentModelSelection")(
     function* (agentId: string) {
-      yield* ensureStarterAgents();
-      const row = yield* loadAgentRow(agentId);
+      yield* catalog.ensureStarterAgents;
+      const row = yield* catalog.loadAgentRow(agentId);
       if (!row.provider_instance_id || !row.model) {
         return yield* modelUnassigned;
       }
@@ -664,20 +326,86 @@ const make = Effect.gen(function* () {
     agentId: string,
     projectId: ProjectId,
   ) {
-    const profile = yield* getAgentProfile(agentId, projectId);
-    return buildAgentContextPreamble({
-      agentName: profile.name,
-      conversationStyle: profile.conversationStyle,
-      actions: profile.actions,
-      enabledMcpServers: profile.enabledMcpServers,
-      askBeforeActing: profile.askBeforeActing,
-      worktreePolicy: profile.worktreePolicy,
-      soulMarkdown: profile.soulMarkdown,
-      userMarkdown: profile.userMarkdown,
-      memoryMarkdown: profile.memoryMarkdown,
-      skills: profile.skills,
-    });
+    yield* catalog.ensureStarterAgents;
+    const row = yield* catalog.loadAgentRow(agentId);
+    if (row.scope === "project" && row.project_id !== projectId) {
+      return yield* unavailable;
+    }
+    return yield* catalog.buildTurnContextForRow(row, projectId);
   }, mapToAgentsError);
+
+  const syncIdleDirectChatConfig = Effect.fn("WorkshopAgentsService.syncIdleDirectChatConfig")(
+    function* (input: {
+      readonly row: WorkshopAgentCatalog.WorkshopAgentRow;
+      readonly projectId: ProjectId;
+      readonly threadId: ThreadId;
+      readonly modelSelection: ModelSelection;
+    }) {
+      if (Option.isNone(orchestratorOption)) return;
+      const shell = yield* threadManagement
+        .getThreadShell(input.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      // Idle-only follow_profile_config sync: never detach or mutate an active run.
+      if (!shell || shell.archivedAt || shell.deletedAt || shell.activeRunId !== null) return;
+
+      const actions = WorkshopAgentCatalog.parseAgentActions(
+        input.row.actions_json,
+        input.row.starter_key,
+      );
+      const enabledMcpServers = WorkshopAgentCatalog.parseEnabledMcpServers(
+        input.row.mcp_servers_json,
+      );
+      const desiredRuntimeMode = yield* policy.resolveRuntimeModeForAgent({
+        providerInstanceId: input.modelSelection.instanceId,
+        askBeforeActing: input.row.ask_before_acting,
+        starterKey: input.row.starter_key,
+        actions,
+      });
+      const desiredToolOverrides = yield* policy.buildToolOverridesForAgent({
+        projectId: input.projectId,
+        enabledMcpServers,
+        browserPreview: actions.browserPreview,
+      });
+
+      const orchestrator = orchestratorOption.value;
+      if (!modelSelectionsMatch(shell.modelSelection, input.modelSelection)) {
+        const commandId = CommandId.make(`workshop-sync-model:${yield* random.uuidV4()}`);
+        const type = modelSelectionCommandType(shell.providerInstanceId, input.modelSelection);
+        yield* orchestrator
+          .dispatch({
+            type,
+            commandId,
+            threadId: input.threadId,
+            modelSelection: input.modelSelection,
+          })
+          .pipe(Effect.ignore);
+      }
+
+      if (shell.runtimeMode !== desiredRuntimeMode) {
+        const commandId = CommandId.make(`workshop-sync-mode:${yield* random.uuidV4()}`);
+        yield* orchestrator
+          .dispatch({
+            type: "thread.runtime-mode.set",
+            commandId,
+            threadId: input.threadId,
+            runtimeMode: desiredRuntimeMode,
+          })
+          .pipe(Effect.ignore);
+      }
+
+      if (!threadToolOverridesEqual(shell.toolOverrides, desiredToolOverrides)) {
+        const commandId = CommandId.make(`workshop-sync-tools:${yield* random.uuidV4()}`);
+        yield* orchestrator
+          .dispatch({
+            type: "thread.tool-overrides.set",
+            commandId,
+            threadId: input.threadId,
+            toolOverrides: desiredToolOverrides ?? {},
+          })
+          .pipe(Effect.ignore);
+      }
+    },
+  );
 
   const recordOpenedSession = Effect.fn("WorkshopAgentsService.recordOpenedSession")(
     function* (input: {
@@ -692,20 +420,20 @@ const make = Effect.gen(function* () {
       readonly branch: string | null;
       readonly groupChatMessageId: string | null;
     }) {
-      const row = yield* loadAgentRow(input.agentId);
+      const row = yield* catalog.loadAgentRow(input.agentId);
       const now = DateTime.formatIso(yield* DateTime.now);
       const id = `ws-sess-${(yield* random.uuidV4()).slice(0, 12)}`;
       yield* sql`
-      INSERT INTO workshop_agent_sessions(
-        id, project_id, agent_id, thread_id, kind, title, summary, status,
-        worktree_path, branch, group_chat_message_id, created_at, updated_at
-      )
-      VALUES(
-        ${id}, ${input.projectId}, ${input.agentId}, ${input.threadId}, ${input.kind},
-        ${input.title.slice(0, 256)}, ${input.summary.slice(0, 2048)}, ${input.status},
-        ${input.worktreePath}, ${input.branch}, ${input.groupChatMessageId}, ${now}, ${now}
-      )
-    `;
+        INSERT INTO workshop_agent_sessions(
+          id, project_id, agent_id, thread_id, kind, title, summary, status,
+          worktree_path, branch, group_chat_message_id, created_at, updated_at
+        )
+        VALUES(
+          ${id}, ${input.projectId}, ${input.agentId}, ${input.threadId}, ${input.kind},
+          ${input.title.slice(0, 256)}, ${input.summary.slice(0, 2048)}, ${input.status},
+          ${input.worktreePath}, ${input.branch}, ${input.groupChatMessageId}, ${now}, ${now}
+        )
+      `;
       return {
         id,
         projectId: input.projectId,
@@ -740,21 +468,21 @@ const make = Effect.gen(function* () {
         readonly worktree_path: string | null;
         readonly branch: string | null;
       }>`
-      SELECT status, summary, worktree_path, branch
-      FROM workshop_agent_sessions
-      WHERE id = ${input.sessionId}
-    `;
+        SELECT status, summary, worktree_path, branch
+        FROM workshop_agent_sessions
+        WHERE id = ${input.sessionId}
+      `;
       if (!existing) return;
       const now = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
-      UPDATE workshop_agent_sessions
-      SET status = ${input.status ?? existing.status},
-          summary = ${(input.summary ?? existing.summary).slice(0, 2048)},
-          worktree_path = ${input.worktreePath === undefined ? existing.worktree_path : input.worktreePath},
-          branch = ${input.branch === undefined ? existing.branch : input.branch},
-          updated_at = ${now}
-      WHERE id = ${input.sessionId}
-    `;
+        UPDATE workshop_agent_sessions
+        SET status = ${input.status ?? existing.status},
+            summary = ${(input.summary ?? existing.summary).slice(0, 2048)},
+            worktree_path = ${input.worktreePath === undefined ? existing.worktree_path : input.worktreePath},
+            branch = ${input.branch === undefined ? existing.branch : input.branch},
+            updated_at = ${now}
+        WHERE id = ${input.sessionId}
+      `;
     },
     mapToAgentsError,
   );
@@ -763,15 +491,15 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
   ) {
     const rows = yield* sql<SessionRow>`
-        SELECT s.id, s.project_id, s.agent_id, a.name AS agent_name, s.thread_id,
-          s.kind, s.title, s.summary, s.status, s.worktree_path, s.branch,
-          s.group_chat_message_id, s.created_at, s.updated_at
-        FROM workshop_agent_sessions s
-        JOIN workshop_agents a ON a.id = s.agent_id
-        WHERE s.project_id = ${projectId}
-        ORDER BY s.created_at DESC, s.rowid DESC
-        LIMIT 60
-      `;
+      SELECT s.id, s.project_id, s.agent_id, a.name AS agent_name, s.thread_id,
+        s.kind, s.title, s.summary, s.status, s.worktree_path, s.branch,
+        s.group_chat_message_id, s.created_at, s.updated_at
+      FROM workshop_agent_sessions s
+      JOIN workshop_agents a ON a.id = s.agent_id
+      WHERE s.project_id = ${projectId}
+      ORDER BY s.created_at DESC, s.rowid DESC
+      LIMIT 60
+    `;
     return rows.map(toSessionRecord);
   }, mapToAgentsError);
 
@@ -780,9 +508,10 @@ const make = Effect.gen(function* () {
       readonly agentId: string;
       readonly projectId: ProjectId;
       readonly startNew: boolean;
+      readonly setupViaChat: boolean;
       readonly kind: "direct" | "tuning";
     }) {
-      const row = yield* loadAgentRow(input.agentId);
+      const row = yield* catalog.loadAgentRow(input.agentId);
       if (row.scope === "project" && row.project_id !== input.projectId) {
         return yield* unavailable;
       }
@@ -793,30 +522,58 @@ const make = Effect.gen(function* () {
 
       const modelSelection = yield* resolveAgentModelSelection(row.id);
 
-      if (!input.startNew && row.tuning_thread_id) {
-        const existingThreadId = ThreadId.make(row.tuning_thread_id);
-        const shell = yield* threadManagement
-          .getThreadShell(existingThreadId)
-          .pipe(Effect.orElseSucceed(() => null));
-        if (shell && !shell.archivedAt && !shell.deletedAt) {
-          const usageBuckets = yield* readUsageBuckets();
-          const agent = yield* hydrateAgentProfile(row, input.projectId, usageBuckets);
-          const agents = yield* listAgents(input.projectId);
-          return emptyResult({
-            agents,
-            agent,
-            tuningThreadId: existingThreadId,
-            directThreadId: existingThreadId,
-          });
+      // Strictly scope reusable 1-on-1 chats by (agent_id, project_id) via workshop_direct_chats.
+      if (!input.startNew) {
+        const existingThreadId = yield* catalog.getDirectChatThreadId(row.id, input.projectId);
+        if (existingThreadId !== null) {
+          const shell = yield* threadManagement
+            .getThreadShell(existingThreadId)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (shell && !shell.archivedAt && !shell.deletedAt) {
+            yield* syncIdleDirectChatConfig({
+              row,
+              projectId: input.projectId,
+              threadId: existingThreadId,
+              modelSelection,
+            });
+            const agent = yield* hydrateAgentProfile(row, input.projectId);
+            const agents = yield* listAgents(input.projectId);
+            return emptyResult({
+              agents,
+              agent,
+              tuningThreadId: existingThreadId,
+              directThreadId: existingThreadId,
+            });
+          }
         }
       }
 
-      const agentDir = yield* agentDirFor(row);
-      const soulPath = yield* assertContained(path.join(agentDir, "SOUL.md"));
-      const userPath = yield* assertContained(path.join(agentDir, "USER.md"));
-      const memoryPath = yield* memoryPathFor(row, input.projectId, agentDir);
-      const skillsDir = yield* assertContained(path.join(agentDir, "skills"));
-      const preamble = yield* buildTurnContext(row.id, input.projectId);
+      const paths = yield* catalog.resolvePaths(row, input.projectId);
+      const preamble = yield* catalog.buildTurnContextForRow(row, input.projectId);
+      const actions = WorkshopAgentCatalog.parseAgentActions(row.actions_json, row.starter_key);
+      const enabledMcpServers = WorkshopAgentCatalog.parseEnabledMcpServers(row.mcp_servers_json);
+      const runtimeMode = yield* policy.resolveRuntimeModeForAgent({
+        providerInstanceId: modelSelection.instanceId,
+        askBeforeActing: row.ask_before_acting,
+        starterKey: row.starter_key,
+        actions,
+      });
+      const toolOverrides = yield* policy.buildToolOverridesForAgent({
+        projectId: input.projectId,
+        enabledMcpServers,
+        browserPreview: actions.browserPreview,
+      });
+
+      const kickoffBlock = input.setupViaChat
+        ? [
+            "## Conversational Setup Kickoff (Task-First)",
+            `You are setting up your profile as **${row.name}** in this project. If the user already gives you a concrete task, handle the task first; otherwise ask 2–3 brief, targeted questions to tailor your SOUL.md, USER.md, project MEMORY.md, and private skills.`,
+            "When proposing updates to memory or skills, use `workshop_profile` (or edit only the profile paths below when explicitly asked).",
+          ]
+        : [
+            "## 1-on-1 Direct Session",
+            `You are chatting 1-on-1 with the user as **${row.name}**. The user may either assign you direct tasks in this project or ask you to refine your own profile files on disk:`,
+          ];
 
       const now = DateTime.formatIso(yield* DateTime.now);
       const commandId = CommandId.make(`workshop-chat:${row.id}:${yield* random.uuidV4()}`);
@@ -828,22 +585,24 @@ const make = Effect.gen(function* () {
           title: `[${row.name}] 1-on-1 Chat`.slice(0, 120),
           titleRenamed: true,
           modelSelection,
-          runtimeMode: "approval-required",
+          runtimeMode,
           interactionMode: "default",
+          ...(toolOverrides !== undefined ? { toolOverrides } : {}),
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId,
             text: [
               preamble,
               "",
-              "## 1-on-1 Direct Session",
-              `You are chatting 1-on-1 with the user as **${row.name}**. The user may either assign you direct tasks in this project or ask you to refine your own profile files on disk:`,
-              `- SOUL.md: \`${soulPath}\``,
-              `- USER.md: \`${userPath}\``,
-              `- MEMORY.md (project-scoped): \`${memoryPath}\``,
-              `- Skills directory: \`${skillsDir}\` (each skill uses \`<slug>/SKILL.md\` with YAML frontmatter \`name\` and \`description\`)`,
+              ...kickoffBlock,
+              `- SOUL.md: \`${paths.soulPath}\``,
+              `- USER.md: \`${paths.userPath}\``,
+              `- MEMORY.md (project-scoped): \`${paths.memoryPath}\``,
+              `- Skills directory: \`${paths.skillsDir}\` (each skill uses \`<slug>/SKILL.md\` with YAML frontmatter \`name\` and \`description\`)`,
               "",
-              "Greet the user concisely and ask how you can help or how they want to tune your profile.",
+              input.setupViaChat
+                ? "Introduce yourself in one sentence and ask 2–3 crisp setup questions (or invite their first task)."
+                : "Greet the user concisely and ask how you can help or how they want to tune your profile.",
             ].join("\n"),
             attachments: [],
           },
@@ -852,28 +611,32 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(() => unavailable));
 
-      yield* sql`
-        UPDATE workshop_agents
-        SET tuning_thread_id = ${launched.threadId}, updated_at = ${now}
-        WHERE id = ${row.id}
-      `.pipe(Effect.mapError(() => unavailable));
+      yield* catalog.setDirectChatThreadId(row.id, input.projectId, launched.threadId);
+      if (row.scope === "project") {
+        yield* sql`
+          UPDATE workshop_agents
+          SET tuning_thread_id = ${launched.threadId}, updated_at = ${now}
+          WHERE id = ${row.id}
+        `.pipe(Effect.mapError(() => unavailable));
+      }
 
       yield* recordOpenedSession({
         projectId: input.projectId,
         agentId: row.id,
         threadId: launched.threadId,
         kind: input.kind,
-        title: `1-on-1 with ${row.name}`,
-        summary: "Direct 1-on-1 chat for tasks or refining SOUL.md, skills, and memory.",
+        title: input.setupViaChat ? `Setup chat with ${row.name}` : `1-on-1 with ${row.name}`,
+        summary: input.setupViaChat
+          ? "Conversational setup session for tailoring SOUL.md, USER.md, memory, and skills."
+          : "Direct 1-on-1 chat for tasks or refining SOUL.md, skills, and memory.",
         status: "running",
         worktreePath: null,
         branch: null,
         groupChatMessageId: null,
       });
 
-      const updatedRow = yield* loadAgentRow(row.id);
-      const usageBuckets = yield* readUsageBuckets();
-      const agent = yield* hydrateAgentProfile(updatedRow, input.projectId, usageBuckets);
+      const updatedRow = yield* catalog.loadAgentRow(row.id);
+      const agent = yield* hydrateAgentProfile(updatedRow, input.projectId);
       const agents = yield* listAgents(input.projectId);
       return emptyResult({
         agents,
@@ -887,7 +650,7 @@ const make = Effect.gen(function* () {
   const handle = Effect.fn("WorkshopAgentsService.handle")(function* (
     request: WorkshopAgentsRequest,
   ) {
-    yield* ensureStarterAgents();
+    yield* catalog.ensureStarterAgents;
     const { action } = request;
     const now = DateTime.formatIso(yield* DateTime.now);
 
@@ -907,6 +670,31 @@ const make = Effect.gen(function* () {
       });
     }
 
+    if (action.type === "assignModelToUnassigned") {
+      yield* validateProviderModel(action.providerInstanceId, action.model);
+      if (action.projectId !== null) {
+        yield* sql`
+          UPDATE workshop_agents
+          SET provider_instance_id = ${action.providerInstanceId},
+              model = ${action.model},
+              updated_at = ${now}
+          WHERE (scope = 'user' OR project_id = ${action.projectId})
+            AND (provider_instance_id IS NULL OR model IS NULL)
+        `.pipe(Effect.mapError(() => unavailable));
+      } else {
+        yield* sql`
+          UPDATE workshop_agents
+          SET provider_instance_id = ${action.providerInstanceId},
+              model = ${action.model},
+              updated_at = ${now}
+          WHERE scope = 'user'
+            AND (provider_instance_id IS NULL OR model IS NULL)
+        `.pipe(Effect.mapError(() => unavailable));
+      }
+      const agents = yield* listAgents(action.projectId);
+      return emptyResult({ agents });
+    }
+
     if (action.type === "create") {
       if (action.scope === "user" && action.projectId !== null) return yield* invalidInput;
       if (action.scope === "project" && action.projectId === null) return yield* invalidInput;
@@ -922,14 +710,18 @@ const make = Effect.gen(function* () {
       const slug = slugifyAgentName(action.name);
       const color = action.color ?? "indigo";
       const conversationStyle = action.conversationStyle ?? "balanced";
-      const actionsJson = yield* encodeActionsJson(sanitizeAgentActions(action.actions, null));
+      const actionsJson = yield* WorkshopAgentCatalog.encodeActionsJson(
+        sanitizeAgentActions(action.actions, null),
+      );
       const mcpServersJson =
         action.enabledMcpServers === undefined || action.enabledMcpServers === null
           ? null
-          : yield* encodeStringArrayJson(action.enabledMcpServers);
+          : yield* WorkshopAgentCatalog.encodeStringArrayJson(action.enabledMcpServers);
       const askBeforeActing = action.askBeforeActing ?? "smart";
       const worktreePolicy = action.worktreePolicy ?? "isolated";
-      const limitsJson = yield* encodeLimitsJson(normalizeLimits(action.limits));
+      const limitsJson = yield* WorkshopAgentCatalog.encodeLimitsJson(
+        WorkshopAgentCatalog.normalizeAgentLimits(action.limits),
+      );
 
       yield* sql`
         INSERT INTO workshop_agents(
@@ -947,31 +739,26 @@ const make = Effect.gen(function* () {
         )
       `.pipe(Effect.mapError(() => unavailable));
 
-      const row = yield* loadAgentRow(id);
-      const agentDir = yield* agentDirFor(row);
-      yield* writeMarkdownFile(
-        yield* assertContained(path.join(agentDir, "SOUL.md")),
+      const row = yield* catalog.loadAgentRow(id);
+      const paths = yield* catalog.resolvePaths(row, action.projectId);
+      yield* catalog.writeMarkdownFile(
+        paths.soulPath,
         action.soulMarkdown ?? `# ${action.name}\n\n${action.roleDescription}\n`,
       );
       if (action.userMarkdown !== undefined) {
-        yield* writeMarkdownFile(
-          yield* assertContained(path.join(agentDir, "USER.md")),
-          action.userMarkdown,
-        );
+        yield* catalog.writeMarkdownFile(paths.userPath, action.userMarkdown);
       }
       if (action.memoryMarkdown !== undefined) {
-        const memoryPath = yield* memoryPathFor(row, action.projectId, agentDir);
-        yield* writeMarkdownFile(memoryPath, action.memoryMarkdown);
+        yield* catalog.writeMarkdownFile(paths.memoryPath, action.memoryMarkdown);
       }
 
-      const usageBuckets = yield* readUsageBuckets();
-      const agent = yield* hydrateAgentProfile(row, action.projectId, usageBuckets);
+      const agent = yield* hydrateAgentProfile(row, action.projectId);
       const agents = yield* listAgents(action.projectId);
       return emptyResult({ agents, agent });
     }
 
     if (action.type === "update") {
-      const row = yield* loadAgentRow(action.agentId);
+      const row = yield* catalog.loadAgentRow(action.agentId);
       if (
         row.scope === "project" &&
         action.projectId !== null &&
@@ -999,19 +786,23 @@ const make = Effect.gen(function* () {
       const nextActionsJson =
         action.actions === undefined
           ? row.actions_json
-          : yield* encodeActionsJson(sanitizeAgentActions(action.actions, row.starter_key));
+          : yield* WorkshopAgentCatalog.encodeActionsJson(
+              sanitizeAgentActions(action.actions, row.starter_key),
+            );
       const nextMcpJson =
         action.enabledMcpServers === undefined
           ? row.mcp_servers_json
           : action.enabledMcpServers === null
             ? null
-            : yield* encodeStringArrayJson(action.enabledMcpServers);
+            : yield* WorkshopAgentCatalog.encodeStringArrayJson(action.enabledMcpServers);
       const nextAsk = action.askBeforeActing ?? row.ask_before_acting;
       const nextWorktree = action.worktreePolicy ?? row.worktree_policy;
       const nextLimitsJson =
         action.limits === undefined
           ? row.limits_json
-          : yield* encodeLimitsJson(normalizeLimits(action.limits));
+          : yield* WorkshopAgentCatalog.encodeLimitsJson(
+              WorkshopAgentCatalog.normalizeAgentLimits(action.limits),
+            );
 
       yield* sql`
         UPDATE workshop_agents
@@ -1033,27 +824,41 @@ const make = Effect.gen(function* () {
         WHERE id = ${row.id}
       `.pipe(Effect.mapError(() => unavailable));
 
-      const agentDir = yield* agentDirFor(row);
+      const paths = yield* catalog.resolvePaths(row, action.projectId);
       if (action.soulMarkdown !== undefined) {
-        yield* writeMarkdownFile(
-          yield* assertContained(path.join(agentDir, "SOUL.md")),
-          action.soulMarkdown,
-        );
+        yield* catalog.writeMarkdownFile(paths.soulPath, action.soulMarkdown);
       }
       if (action.userMarkdown !== undefined) {
-        yield* writeMarkdownFile(
-          yield* assertContained(path.join(agentDir, "USER.md")),
-          action.userMarkdown,
-        );
+        yield* catalog.writeMarkdownFile(paths.userPath, action.userMarkdown);
       }
       if (action.memoryMarkdown !== undefined) {
-        const memoryPath = yield* memoryPathFor(row, action.projectId, agentDir);
-        yield* writeMarkdownFile(memoryPath, action.memoryMarkdown);
+        yield* catalog.writeMarkdownFile(paths.memoryPath, action.memoryMarkdown);
       }
 
-      const updated = yield* loadAgentRow(row.id);
-      const usageBuckets = yield* readUsageBuckets();
-      const agent = yield* hydrateAgentProfile(updated, action.projectId, usageBuckets);
+      const updated = yield* catalog.loadAgentRow(row.id);
+
+      // Idle-only follow_profile_config sync for existing 1-on-1 direct chats.
+      if (updated.provider_instance_id && updated.model) {
+        const resolvedSelectionOption = yield* resolveAgentModelSelection(updated.id).pipe(
+          Effect.option,
+        );
+        if (Option.isSome(resolvedSelectionOption)) {
+          const directChats = yield* catalog.listDirectChatThreadIdsForAgent(
+            updated.id,
+            action.projectId,
+          );
+          yield* Effect.forEach(directChats, (dc) =>
+            syncIdleDirectChatConfig({
+              row: updated,
+              projectId: dc.projectId,
+              threadId: dc.threadId,
+              modelSelection: resolvedSelectionOption.value,
+            }),
+          );
+        }
+      }
+
+      const agent = yield* hydrateAgentProfile(updated, action.projectId);
       const agents = yield* listAgents(action.projectId);
       return emptyResult({
         agents,
@@ -1064,13 +869,13 @@ const make = Effect.gen(function* () {
     }
 
     if (action.type === "delete") {
-      const row = yield* loadAgentRow(action.agentId);
+      const row = yield* catalog.loadAgentRow(action.agentId);
       if (row.is_starter === 1) return yield* cannotDeleteStarter;
-      const agentDir = yield* agentDirFor(row);
+      const paths = yield* catalog.resolvePaths(row, null);
       yield* sql`DELETE FROM workshop_agents WHERE id = ${row.id}`.pipe(
         Effect.mapError(() => unavailable),
       );
-      yield* fs.remove(agentDir, { recursive: true, force: true }).pipe(Effect.ignore);
+      yield* fs.remove(paths.agentDir, { recursive: true, force: true }).pipe(Effect.ignore);
       const scopeProjectId = row.project_id ? ProjectId.make(row.project_id) : null;
       const agents = yield* listAgents(scopeProjectId);
       return emptyResult({ agents });
@@ -1079,18 +884,18 @@ const make = Effect.gen(function* () {
     if (action.type === "clone") {
       if (action.scope === "user" && action.projectId !== null) return yield* invalidInput;
       if (action.scope === "project" && action.projectId === null) return yield* invalidInput;
-      const sourceRow = yield* loadAgentRow(action.sourceAgentId);
-      const usageBuckets = yield* readUsageBuckets();
+      const sourceRow = yield* catalog.loadAgentRow(action.sourceAgentId);
       const sourceProfile = yield* hydrateAgentProfile(
         sourceRow,
         action.projectId ?? (sourceRow.project_id ? ProjectId.make(sourceRow.project_id) : null),
-        usageBuckets,
       );
       const id = `agent-${(yield* random.uuidV4()).slice(0, 12)}`;
       const nextName = action.name ?? `${sourceProfile.name} Copy`;
       const slug = slugifyAgentName(nextName);
-      const clonedActionsJson = yield* encodeActionsJson(sourceProfile.actions);
-      const clonedLimitsJson = yield* encodeLimitsJson(sourceProfile.limits);
+      const clonedActionsJson = yield* WorkshopAgentCatalog.encodeActionsJson(
+        sourceProfile.actions,
+      );
+      const clonedLimitsJson = yield* WorkshopAgentCatalog.encodeLimitsJson(sourceProfile.limits);
       yield* sql`
         INSERT INTO workshop_agents(
           id, scope, project_id, slug, name, role_description, color, conversation_style,
@@ -1109,41 +914,35 @@ const make = Effect.gen(function* () {
         )
       `.pipe(Effect.mapError(() => unavailable));
 
-      const clonedRow = yield* loadAgentRow(id);
-      const clonedDir = yield* agentDirFor(clonedRow);
-      yield* writeMarkdownFile(
-        yield* assertContained(path.join(clonedDir, "SOUL.md")),
-        sourceProfile.soulMarkdown,
-      );
+      const clonedRow = yield* catalog.loadAgentRow(id);
+      const clonedPaths = yield* catalog.resolvePaths(clonedRow, action.projectId);
+      yield* catalog.writeMarkdownFile(clonedPaths.soulPath, sourceProfile.soulMarkdown);
       if (sourceProfile.userMarkdown) {
-        yield* writeMarkdownFile(
-          yield* assertContained(path.join(clonedDir, "USER.md")),
-          sourceProfile.userMarkdown,
-        );
+        yield* catalog.writeMarkdownFile(clonedPaths.userPath, sourceProfile.userMarkdown);
       }
       for (const skill of sourceProfile.skills) {
-        const content = yield* readFileIfExists(skill.filePath);
-        yield* writeMarkdownFile(
-          yield* assertContained(path.join(clonedDir, "skills", skill.slug, "SKILL.md")),
+        const content = yield* catalog.readFileIfExists(skill.filePath);
+        yield* catalog.writeMarkdownFile(
+          yield* catalog.assertContained(path.join(clonedPaths.skillsDir, skill.slug, "SKILL.md")),
           content,
         );
       }
-      const agent = yield* hydrateAgentProfile(clonedRow, action.projectId, usageBuckets);
+      const agent = yield* hydrateAgentProfile(clonedRow, action.projectId);
       const agents = yield* listAgents(action.projectId);
       return emptyResult({ agents, agent });
     }
 
     if (action.type === "readSkill") {
-      const row = yield* loadAgentRow(action.agentId);
-      const agentDir = yield* agentDirFor(row);
-      const skillFile = yield* assertContained(
-        path.join(agentDir, "skills", action.slug, "SKILL.md"),
+      const row = yield* catalog.loadAgentRow(action.agentId);
+      const paths = yield* catalog.resolvePaths(row, null);
+      const skillFile = yield* catalog.assertContained(
+        path.join(paths.skillsDir, action.slug, "SKILL.md"),
       );
       const exists = yield* fs.exists(skillFile).pipe(Effect.orElseSucceed(() => false));
       if (!exists) return yield* unavailable;
-      const content = yield* readFileIfExists(skillFile);
+      const content = yield* catalog.readFileIfExists(skillFile);
       const parsed = parseSkillFrontmatter(content, action.slug);
-      const disabled = parseDisabledSkills(row.disabled_skills_json);
+      const disabled = WorkshopAgentCatalog.parseDisabledSkills(row.disabled_skills_json);
       const skill: WorkshopAgentSkill = {
         slug: action.slug,
         name: parsed.name,
@@ -1153,8 +952,7 @@ const make = Effect.gen(function* () {
         content,
       };
       const scopeProjectId = row.project_id ? ProjectId.make(row.project_id) : null;
-      const usageBuckets = yield* readUsageBuckets();
-      const agent = yield* hydrateAgentProfile(row, scopeProjectId, usageBuckets);
+      const agent = yield* hydrateAgentProfile(row, scopeProjectId);
       return emptyResult({
         agent,
         skill,
@@ -1164,25 +962,24 @@ const make = Effect.gen(function* () {
     }
 
     if (action.type === "saveSkill") {
-      const row = yield* loadAgentRow(action.agentId);
-      const agentDir = yield* agentDirFor(row);
-      const skillFile = yield* assertContained(
-        path.join(agentDir, "skills", action.slug, "SKILL.md"),
-      );
-      yield* writeMarkdownFile(skillFile, action.content);
+      const row = yield* catalog.loadAgentRow(action.agentId);
+      const { filePath } = yield* catalog.writeSkillFile({
+        agentId: row.id,
+        slug: action.slug,
+        content: action.content,
+      });
       const parsed = parseSkillFrontmatter(action.content, action.slug);
-      const disabled = parseDisabledSkills(row.disabled_skills_json);
+      const disabled = WorkshopAgentCatalog.parseDisabledSkills(row.disabled_skills_json);
       const skill: WorkshopAgentSkill = {
         slug: action.slug,
         name: parsed.name,
         description: parsed.description,
-        filePath: skillFile,
+        filePath,
         enabled: !disabled.has(action.slug),
         content: action.content,
       };
       const scopeProjectId = row.project_id ? ProjectId.make(row.project_id) : null;
-      const usageBuckets = yield* readUsageBuckets();
-      const agent = yield* hydrateAgentProfile(row, scopeProjectId, usageBuckets);
+      const agent = yield* hydrateAgentProfile(row, scopeProjectId);
       const agents = yield* listAgents(scopeProjectId);
       return emptyResult({
         agents,
@@ -1194,24 +991,25 @@ const make = Effect.gen(function* () {
     }
 
     if (action.type === "toggleSkill") {
-      const row = yield* loadAgentRow(action.agentId);
-      const disabled = parseDisabledSkills(row.disabled_skills_json);
+      const row = yield* catalog.loadAgentRow(action.agentId);
+      const disabled = WorkshopAgentCatalog.parseDisabledSkills(row.disabled_skills_json);
       if (action.enabled) {
         disabled.delete(action.slug);
       } else {
         disabled.add(action.slug);
       }
-      const nextDisabledJson = yield* encodeStringArrayJson([...disabled].toSorted());
+      const nextDisabledJson = yield* WorkshopAgentCatalog.encodeStringArrayJson(
+        [...disabled].toSorted(),
+      );
       yield* sql`
         UPDATE workshop_agents
         SET disabled_skills_json = ${nextDisabledJson}, updated_at = ${now}
         WHERE id = ${row.id}
       `.pipe(Effect.mapError(() => unavailable));
-      const updated = yield* loadAgentRow(row.id);
+      const updated = yield* catalog.loadAgentRow(row.id);
       const scopeProjectId =
         action.projectId ?? (row.project_id ? ProjectId.make(row.project_id) : null);
-      const usageBuckets = yield* readUsageBuckets();
-      const agent = yield* hydrateAgentProfile(updated, scopeProjectId, usageBuckets);
+      const agent = yield* hydrateAgentProfile(updated, scopeProjectId);
       const agents = yield* listAgents(scopeProjectId);
       return emptyResult({
         agents,
@@ -1222,23 +1020,24 @@ const make = Effect.gen(function* () {
     }
 
     if (action.type === "deleteSkill") {
-      const row = yield* loadAgentRow(action.agentId);
-      const agentDir = yield* agentDirFor(row);
-      const skillDir = yield* assertContained(path.join(agentDir, "skills", action.slug));
+      const row = yield* catalog.loadAgentRow(action.agentId);
+      const paths = yield* catalog.resolvePaths(row, null);
+      const skillDir = yield* catalog.assertContained(path.join(paths.skillsDir, action.slug));
       yield* fs.remove(skillDir, { recursive: true, force: true }).pipe(Effect.ignore);
-      const disabled = parseDisabledSkills(row.disabled_skills_json);
+      const disabled = WorkshopAgentCatalog.parseDisabledSkills(row.disabled_skills_json);
       if (disabled.delete(action.slug)) {
-        const nextDisabledJson = yield* encodeStringArrayJson([...disabled].toSorted());
+        const nextDisabledJson = yield* WorkshopAgentCatalog.encodeStringArrayJson(
+          [...disabled].toSorted(),
+        );
         yield* sql`
           UPDATE workshop_agents
           SET disabled_skills_json = ${nextDisabledJson}, updated_at = ${now}
           WHERE id = ${row.id}
         `.pipe(Effect.mapError(() => unavailable));
       }
-      const updated = yield* loadAgentRow(row.id);
+      const updated = yield* catalog.loadAgentRow(row.id);
       const scopeProjectId = row.project_id ? ProjectId.make(row.project_id) : null;
-      const usageBuckets = yield* readUsageBuckets();
-      const agent = yield* hydrateAgentProfile(updated, scopeProjectId, usageBuckets);
+      const agent = yield* hydrateAgentProfile(updated, scopeProjectId);
       const agents = yield* listAgents(scopeProjectId);
       return emptyResult({
         agents,
@@ -1252,7 +1051,8 @@ const make = Effect.gen(function* () {
       return yield* launchDirectChatSession({
         agentId: action.agentId,
         projectId: action.projectId,
-        startNew: action.startNew === true,
+        startNew: action.startNew === true || action.setupViaChat === true,
+        setupViaChat: action.setupViaChat === true,
         kind: "direct",
       });
     }
@@ -1262,6 +1062,7 @@ const make = Effect.gen(function* () {
         agentId: action.agentId,
         projectId: action.projectId,
         startNew: false,
+        setupViaChat: false,
         kind: "tuning",
       });
     }
@@ -1301,8 +1102,12 @@ const make = Effect.gen(function* () {
       const { preview } = action;
       const id = `agent-${(yield* random.uuidV4()).slice(0, 12)}`;
       const slug = slugifyAgentName(preview.name);
-      const actionsJson = yield* encodeActionsJson(sanitizeAgentActions(preview.actions, null));
-      const limitsJson = yield* encodeLimitsJson(normalizeLimits(preview.limits));
+      const actionsJson = yield* WorkshopAgentCatalog.encodeActionsJson(
+        sanitizeAgentActions(preview.actions, null),
+      );
+      const limitsJson = yield* WorkshopAgentCatalog.encodeLimitsJson(
+        WorkshopAgentCatalog.normalizeAgentLimits(preview.limits),
+      );
 
       yield* sql`
         INSERT INTO workshop_agents(
@@ -1320,35 +1125,28 @@ const make = Effect.gen(function* () {
         )
       `.pipe(Effect.mapError(() => unavailable));
 
-      const row = yield* loadAgentRow(id);
-      const agentDir = yield* agentDirFor(row);
-      yield* writeMarkdownFile(
-        yield* assertContained(path.join(agentDir, "SOUL.md")),
-        preview.soulMarkdown,
-      );
+      const row = yield* catalog.loadAgentRow(id);
+      const paths = yield* catalog.resolvePaths(row, action.projectId);
+      yield* catalog.writeMarkdownFile(paths.soulPath, preview.soulMarkdown);
       if (preview.userMarkdown) {
-        yield* writeMarkdownFile(
-          yield* assertContained(path.join(agentDir, "USER.md")),
-          preview.userMarkdown,
-        );
+        yield* catalog.writeMarkdownFile(paths.userPath, preview.userMarkdown);
       }
       for (const skill of preview.skills) {
         const safeSlug = slugifyAgentName(skill.slug, "skill");
         if (!isSafeIdentifier(safeSlug)) continue;
-        yield* writeMarkdownFile(
-          yield* assertContained(path.join(agentDir, "skills", safeSlug, "SKILL.md")),
+        yield* catalog.writeMarkdownFile(
+          yield* catalog.assertContained(path.join(paths.skillsDir, safeSlug, "SKILL.md")),
           skill.content,
         );
       }
 
-      const usageBuckets = yield* readUsageBuckets();
-      const agent = yield* hydrateAgentProfile(row, action.projectId, usageBuckets);
+      const agent = yield* hydrateAgentProfile(row, action.projectId);
       const agents = yield* listAgents(action.projectId);
       return emptyResult({ agents, agent });
     }
 
     if (action.type === "exportAgent") {
-      const row = yield* loadAgentRow(action.agentId);
+      const row = yield* catalog.loadAgentRow(action.agentId);
       if (
         row.scope === "project" &&
         action.projectId !== null &&
@@ -1356,10 +1154,9 @@ const make = Effect.gen(function* () {
       ) {
         return yield* unavailable;
       }
-      const usageBuckets = yield* readUsageBuckets();
-      const profile = yield* hydrateAgentProfile(row, action.projectId, usageBuckets);
+      const profile = yield* hydrateAgentProfile(row, action.projectId);
       const skills = yield* Effect.forEach(profile.skills, (skill) =>
-        readFileIfExists(skill.filePath).pipe(
+        catalog.readFileIfExists(skill.filePath).pipe(
           Effect.map((content) => ({
             slug: skill.slug,
             name: skill.name,
@@ -1380,7 +1177,7 @@ const make = Effect.gen(function* () {
   }, mapToAgentsError);
 
   return WorkshopAgentsService.of({
-    ensureStarterAgents: ensureStarterAgents(),
+    ensureStarterAgents: catalog.ensureStarterAgents,
     handle,
     listAgents,
     getAgentProfile,
@@ -1392,4 +1189,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(WorkshopAgentsService, make);
+export const layer = Layer.effect(WorkshopAgentsService, make).pipe(
+  Layer.provide(Layer.mergeAll(WorkshopAgentCatalog.layer, WorkshopExecutionPolicy.layer)),
+);

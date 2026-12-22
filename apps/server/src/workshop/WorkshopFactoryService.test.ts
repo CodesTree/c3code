@@ -27,10 +27,12 @@ import { runMigrations } from "../persistence/Migrations.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as UsageService from "../usage/UsageService.ts";
+import { createOverrideRateTable } from "../usage/usagePricing.ts";
 import * as WorkshopAgentsService from "./WorkshopAgentsService.ts";
 import * as WorkshopFactoryService from "./WorkshopFactoryService.ts";
 import * as WorkshopGroupRoomsService from "./WorkshopGroupRoomsService.ts";
 import * as WorkshopGroupTurnRunner from "./WorkshopGroupTurnRunner.ts";
+import { runWorkshopMigrations } from "./WorkshopSchema.ts";
 
 function makeTestEnv(options?: {
   readonly turnStatus?: "running" | "completed";
@@ -215,6 +217,18 @@ function makeTestEnv(options?: {
       fetchedAt: "2026-12-17T00:00:00.000Z",
       knownModels: NonNegativeInt.make(1),
     }),
+    getRateTable: Effect.succeed(
+      createOverrideRateTable({
+        "builder-model": {
+          inputCostPerMillionTokens: 1_000,
+          outputCostPerMillionTokens: 1_000,
+        },
+        "foreman-model": {
+          inputCostPerMillionTokens: 1_000,
+          outputCostPerMillionTokens: 1_000,
+        },
+      }),
+    ),
   });
 
   const configLayer = ServerConfig.ServerConfig.layerTest("/workspace/demo", {
@@ -276,6 +290,7 @@ it.effect(
     const env = makeTestEnv({ turnStatus: "running" });
     return Effect.gen(function* () {
       yield* runMigrations();
+      yield* runWorkshopMigrations();
       const agents = yield* WorkshopAgentsService.WorkshopAgentsService;
       const factory = yield* WorkshopFactoryService.WorkshopFactoryService;
       const projectId = ProjectId.make("proj-1");
@@ -348,8 +363,7 @@ it.effect(
       assert.strictEqual(env.launchedCalls[0]?.workspaceStrategy.type, "worktree");
       assert.strictEqual(delegated.state.sessions.length, 1);
       assert.strictEqual(delegated.state.sessions[0]?.agentId, "starter-backend-builder");
-      assert.strictEqual(delegated.state.spend.pricingStatus, "measured");
-      assert.strictEqual(delegated.state.spend.measuredCostUsd, 1.25);
+      assert.strictEqual(delegated.state.spend.pricingStatus, "unavailable");
 
       // Mark coding turn completed and sync -> Code Readability & Simplifier automatically launches in same worktree.
       env.setTurnStatus("completed");
@@ -400,6 +414,7 @@ it.effect(
     const env = makeTestEnv({ turnStatus: "running", measuredCostUsd: 1.0 });
     return Effect.gen(function* () {
       yield* runMigrations();
+      yield* runWorkshopMigrations();
       const agents = yield* WorkshopAgentsService.WorkshopAgentsService;
       const factory = yield* WorkshopFactoryService.WorkshopFactoryService;
       const projectId = ProjectId.make("proj-1");
@@ -481,7 +496,20 @@ it.effect(
         },
       });
 
-      // 3. Spend cap breach pauses execution with budget_limit gate.
+      // 3. Spend cap breach (from real per-turn token usage on this project's thread) pauses execution with budget_limit gate.
+      const sql = yield* SqlClient.SqlClient;
+      const beforeBudgetState = yield* factory.handle({ action: { type: "getState", projectId } });
+      const activeThreadId = beforeBudgetState.state.sessions[0]!.threadId;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_turns(
+          provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id,
+          ordinal, status, payload_json
+        )
+        VALUES(
+          'pt-budget-1', ${activeThreadId}, 'pth-budget-1', 'n-budget-1', NULL,
+          1, 'completed', ${JSON.stringify({ model: "foreman-model", turnTokenUsage: { inputTokens: 600, outputTokens: 400 } })}
+        )
+      `;
       yield* factory.handle({
         action: { type: "updateSettings", projectId, maxSpendUsd: 0.5 },
       });
@@ -526,6 +554,7 @@ it.effect(
     const env = makeTestEnv();
     return Effect.gen(function* () {
       yield* runMigrations();
+      yield* runWorkshopMigrations();
       const agents = yield* WorkshopAgentsService.WorkshopAgentsService;
       const factory = yield* WorkshopFactoryService.WorkshopFactoryService;
       const projectId = ProjectId.make("proj-1");
@@ -564,7 +593,19 @@ it.effect(
       assert.isTrue(summoned.state.roster.some((member) => member.id === dbAgent.id));
       assert.isTrue(summoned.state.sessions.some((session) => session.agentId === dbAgent.id));
 
-      // Per-agent spend cap tighter than project cap triggers a budgetExceeded pause gate.
+      // Per-agent spend cap tighter than project cap triggers a budgetExceeded pause gate using this agent's real turns.
+      const sql = yield* SqlClient.SqlClient;
+      const dbSession = summoned.state.sessions.find((session) => session.agentId === dbAgent.id)!;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_turns(
+          provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id,
+          ordinal, status, payload_json
+        )
+        VALUES(
+          'pt-db-1', ${dbSession.threadId}, 'pth-db-1', 'n-db-1', NULL,
+          1, 'completed', ${JSON.stringify({ model: "builder-model", turnTokenUsage: { inputTokens: 500, outputTokens: 0 } })}
+        )
+      `;
       yield* agents.handle({
         action: {
           type: "update",
@@ -623,6 +664,7 @@ it.effect(
 
     return Effect.gen(function* () {
       yield* runMigrations();
+      yield* runWorkshopMigrations();
       const agents = yield* WorkshopAgentsService.WorkshopAgentsService;
       const factory = yield* WorkshopFactoryService.WorkshopFactoryService;
       const projectId = ProjectId.make("proj-1");
@@ -739,6 +781,7 @@ it.effect(
 
     return Effect.gen(function* () {
       yield* runMigrations();
+      yield* runWorkshopMigrations();
       const agents = yield* WorkshopAgentsService.WorkshopAgentsService;
       const factory = yield* WorkshopFactoryService.WorkshopFactoryService;
       const roomsService = yield* WorkshopGroupRoomsService.WorkshopGroupRoomsService;

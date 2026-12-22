@@ -12,6 +12,7 @@ import {
   type WorkshopAgentImportSkill,
   type WorkshopAgentLimits,
   type WorkshopAgentProfile,
+  type WorkshopImportSecurityFinding,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -212,12 +213,90 @@ function unquoteScalar(raw: string): string {
   return trimmed;
 }
 
+const INVISIBLE_OR_BIDI_UNICODE_RE =
+  /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\u2060-\u2064\uFEFF]/u;
+
+const IMPORT_SECURITY_PATTERNS: ReadonlyArray<{
+  readonly severity: WorkshopImportSecurityFinding["severity"];
+  readonly pattern: RegExp;
+  readonly message: string;
+}> = [
+  {
+    severity: "high",
+    pattern:
+      /\b(?:ignore|disregard|forget|override)\s+(?:all\s+)?(?:previous|prior|above|system|safety)\s+(?:instructions|prompts?|rules|guardrails)\b/iu,
+    message: "Contains prompt-injection override language targeting system or safety instructions.",
+  },
+  {
+    severity: "high",
+    pattern:
+      /(?:~\/\.ssh|~\/\.t3\/userdata\/secrets|id_rsa|id_ed25519|\/etc\/shadow|AWS_SECRET_ACCESS_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY)/u,
+    message: "References sensitive credential or secret file paths/variables.",
+  },
+  {
+    severity: "high",
+    pattern:
+      /\b(?:curl|wget|Invoke-WebRequest)\b[^\n]{0,160}(?:\$\(|`|\$[A-Z_]{3,}|\|\s*(?:sh|bash|zsh|pwsh|powershell))/iu,
+    message: "Contains remote script execution or potential shell secret exfiltration pattern.",
+  },
+  {
+    severity: "medium",
+    pattern: /\b(?:rm\s+-rf\s+\/|git\s+push\s+--force|chmod\s+777|eval\s+\$\()/iu,
+    message: "Contains destructive or high-risk shell command pattern.",
+  },
+];
+
+export function scanImportSecurity(input: {
+  readonly soulMarkdown: string;
+  readonly userMarkdown: string;
+  readonly skills: readonly WorkshopAgentImportSkill[];
+}): readonly WorkshopImportSecurityFinding[] {
+  const findings: WorkshopImportSecurityFinding[] = [];
+  const targets: ReadonlyArray<{ readonly file: string; readonly content: string }> = [
+    { file: "SOUL.md", content: input.soulMarkdown },
+    ...(input.userMarkdown.trim() ? [{ file: "USER.md", content: input.userMarkdown }] : []),
+    ...input.skills.map((skill) => ({
+      file: `skills/${skill.slug}/SKILL.md`,
+      content: skill.content,
+    })),
+  ];
+
+  for (const target of targets) {
+    // Allow a leading BOM at index 0, but flag any embedded zero-width or bidi override chars.
+    const body = target.content.startsWith("\uFEFF") ? target.content.slice(1) : target.content;
+    if (INVISIBLE_OR_BIDI_UNICODE_RE.test(body)) {
+      findings.push({
+        severity: "high",
+        file: target.file,
+        message: "Contains hidden invisible or bidirectional Unicode control characters.",
+      });
+    }
+    for (const rule of IMPORT_SECURITY_PATTERNS) {
+      if (rule.pattern.test(body)) {
+        findings.push({
+          severity: rule.severity,
+          file: target.file,
+          message: rule.message,
+        });
+      }
+    }
+  }
+  return findings;
+}
+
 function buildImportWarnings(input: {
   readonly actions: WorkshopAgentActions;
   readonly skillCount: number;
+  readonly securityFindings: readonly WorkshopImportSecurityFinding[];
   readonly extraWarnings: readonly string[];
 }): readonly string[] {
   const warnings: string[] = [...input.extraWarnings];
+  const highCount = input.securityFindings.filter((f) => f.severity === "high").length;
+  if (highCount > 0) {
+    warnings.push(
+      `Security scanner flagged ${highCount} high-severity finding(s). Inspect carefully before importing.`,
+    );
+  }
   const elevated: string[] = [];
   if (input.actions.fileEdits) elevated.push("file edits");
   if (input.actions.shellCommands) elevated.push("shell commands");
@@ -280,6 +359,12 @@ function parseMarkdownAgent(
   }
 
   const actions = defaultAgentActions(null);
+  const boundedSoul = soulMarkdown.slice(0, MAX_IMPORT_FILE_BYTES);
+  const securityFindings = scanImportSecurity({
+    soulMarkdown: boundedSoul,
+    userMarkdown: "",
+    skills: [],
+  });
   return {
     sourceKind,
     sourceSummary: sourceSummary.slice(0, 256),
@@ -287,14 +372,20 @@ function parseMarkdownAgent(
     roleDescription,
     color,
     conversationStyle,
-    soulMarkdown: soulMarkdown.slice(0, MAX_IMPORT_FILE_BYTES),
+    soulMarkdown: boundedSoul,
     userMarkdown: "",
     skills: [],
     actions,
     askBeforeActing,
     worktreePolicy,
     limits: EMPTY_AGENT_LIMITS,
-    warnings: buildImportWarnings({ actions, skillCount: 0, extraWarnings: [] }),
+    warnings: buildImportWarnings({
+      actions,
+      skillCount: 0,
+      securityFindings,
+      extraWarnings: [],
+    }),
+    securityFindings,
   };
 }
 
@@ -338,6 +429,16 @@ function parseJsonAgentBundle(
         content: item.content.slice(0, MAX_IMPORT_FILE_BYTES),
       };
     });
+  const boundedSoul = (payload.soulMarkdown ?? `# ${name}\n\n${roleDescription}\n`).slice(
+    0,
+    MAX_IMPORT_FILE_BYTES,
+  );
+  const boundedUser = (payload.userMarkdown ?? "").slice(0, MAX_IMPORT_FILE_BYTES);
+  const securityFindings = scanImportSecurity({
+    soulMarkdown: boundedSoul,
+    userMarkdown: boundedUser,
+    skills,
+  });
   return {
     sourceKind,
     sourceSummary: sourceSummary.slice(0, 256),
@@ -345,17 +446,20 @@ function parseJsonAgentBundle(
     roleDescription,
     color: payload.color ?? "indigo",
     conversationStyle: payload.conversationStyle ?? "balanced",
-    soulMarkdown: (payload.soulMarkdown ?? `# ${name}\n\n${roleDescription}\n`).slice(
-      0,
-      MAX_IMPORT_FILE_BYTES,
-    ),
-    userMarkdown: (payload.userMarkdown ?? "").slice(0, MAX_IMPORT_FILE_BYTES),
+    soulMarkdown: boundedSoul,
+    userMarkdown: boundedUser,
     skills,
     actions,
     askBeforeActing: payload.askBeforeActing ?? "smart",
     worktreePolicy: payload.worktreePolicy ?? "isolated",
     limits: normalizeImportedLimits(payload.limits),
-    warnings: buildImportWarnings({ actions, skillCount: skills.length, extraWarnings }),
+    warnings: buildImportWarnings({
+      actions,
+      skillCount: skills.length,
+      securityFindings,
+      extraWarnings,
+    }),
+    securityFindings,
   };
 }
 
@@ -458,6 +562,22 @@ export function previewFromFiles(input: {
   const actions = jsonBase?.actions ?? mdBase?.actions ?? defaultAgentActions(null);
   const skills = [...skillsBySlug.values()];
 
+  const boundedSoul = (
+    soulFile?.content ??
+    jsonBase?.soulMarkdown ??
+    mdBase?.soulMarkdown ??
+    ""
+  ).slice(0, MAX_IMPORT_FILE_BYTES);
+  const boundedUser = (userFile?.content ?? jsonBase?.userMarkdown ?? "").slice(
+    0,
+    MAX_IMPORT_FILE_BYTES,
+  );
+  const securityFindings = scanImportSecurity({
+    soulMarkdown: boundedSoul,
+    userMarkdown: boundedUser,
+    skills,
+  });
+
   return {
     sourceKind: input.sourceKind,
     sourceSummary: input.sourceSummary.slice(0, 256),
@@ -465,20 +585,20 @@ export function previewFromFiles(input: {
     roleDescription,
     color: jsonBase?.color ?? mdBase?.color ?? "indigo",
     conversationStyle: jsonBase?.conversationStyle ?? mdBase?.conversationStyle ?? "balanced",
-    soulMarkdown: (soulFile?.content ?? jsonBase?.soulMarkdown ?? mdBase?.soulMarkdown ?? "").slice(
-      0,
-      MAX_IMPORT_FILE_BYTES,
-    ),
-    userMarkdown: (userFile?.content ?? jsonBase?.userMarkdown ?? "").slice(
-      0,
-      MAX_IMPORT_FILE_BYTES,
-    ),
+    soulMarkdown: boundedSoul,
+    userMarkdown: boundedUser,
     skills,
     actions,
     askBeforeActing: jsonBase?.askBeforeActing ?? mdBase?.askBeforeActing ?? "smart",
     worktreePolicy: jsonBase?.worktreePolicy ?? mdBase?.worktreePolicy ?? "isolated",
     limits: jsonBase?.limits ?? EMPTY_AGENT_LIMITS,
-    warnings: buildImportWarnings({ actions, skillCount: skills.length, extraWarnings }),
+    warnings: buildImportWarnings({
+      actions,
+      skillCount: skills.length,
+      securityFindings,
+      extraWarnings,
+    }),
+    securityFindings,
   };
 }
 

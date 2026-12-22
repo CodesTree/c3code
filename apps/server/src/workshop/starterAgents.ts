@@ -290,27 +290,12 @@ export function buildAgentContextPreamble(input: {
   readonly skills: readonly WorkshopAgentSkillIndex[];
 }): string {
   const sections: string[] = [`[Workshop Agent: ${input.agentName}]`];
+  // Ordered stable -> context -> volatile to maximize prompt prefix cache reuse.
   if (input.conversationStyle) {
     sections.push(`## CONVERSATION STYLE\n${STYLE_GUIDANCE[input.conversationStyle]}`);
   }
   if (input.soulMarkdown.trim()) {
     sections.push(`## SOUL\n${input.soulMarkdown.trim()}`);
-  }
-  if (input.userMarkdown.trim()) {
-    sections.push(`## USER PREFERENCES\n${input.userMarkdown.trim()}`);
-  }
-  if (input.memoryMarkdown.trim()) {
-    sections.push(`## SCOPED MEMORY\n${input.memoryMarkdown.trim()}`);
-  }
-  const enabledSkills = input.skills.filter((skill) => skill.enabled);
-  if (enabledSkills.length > 0) {
-    // Progressive disclosure: pass compact frontmatter index only so full SKILL.md bodies load on demand.
-    const indexLines = enabledSkills.map((skill) =>
-      skill.description
-        ? `- **${skill.name}** (${skill.slug}): ${skill.description} (read \`${skill.filePath}\` when needed)`
-        : `- **${skill.name}** (${skill.slug}): read \`${skill.filePath}\` when needed`,
-    );
-    sections.push(`## AVAILABLE SKILLS (Load on Demand)\n${indexLines.join("\n")}`);
   }
   if (input.actions) {
     const allowed: string[] = [];
@@ -334,7 +319,7 @@ export function buildAgentContextPreamble(input: {
         : []),
       ...(input.enabledMcpServers !== undefined && input.enabledMcpServers !== null
         ? [
-            `Allowed MCP servers: ${
+            `Allowed T3-managed MCP servers: ${
               input.enabledMcpServers.length > 0 ? input.enabledMcpServers.join(", ") : "none"
             }`,
           ]
@@ -346,6 +331,22 @@ export function buildAgentContextPreamble(input: {
         : []),
     ];
     sections.push(`## CAPABILITIES & SAFETY\n${capabilityLines.join("\n")}`);
+  }
+  const enabledSkills = input.skills.filter((skill) => skill.enabled);
+  if (enabledSkills.length > 0) {
+    // Progressive disclosure: pass compact frontmatter index only so full SKILL.md bodies load on demand.
+    const indexLines = enabledSkills.map((skill) =>
+      skill.description
+        ? `- **${skill.name}** (${skill.slug}): ${skill.description} (read \`${skill.filePath}\` when needed)`
+        : `- **${skill.name}** (${skill.slug}): read \`${skill.filePath}\` when needed`,
+    );
+    sections.push(`## AVAILABLE SKILLS (Load on Demand)\n${indexLines.join("\n")}`);
+  }
+  if (input.userMarkdown.trim()) {
+    sections.push(`## USER PREFERENCES\n${input.userMarkdown.trim()}`);
+  }
+  if (input.memoryMarkdown.trim()) {
+    sections.push(`## SCOPED MEMORY\n${input.memoryMarkdown.trim()}`);
   }
   return sections.join("\n\n");
 }

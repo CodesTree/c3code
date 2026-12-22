@@ -309,6 +309,7 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    readonly getRateTable: Effect.Effect<RateTable>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -2496,7 +2497,12 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  const getRateTable = Effect.fn("UsageService.getRateTable")(function* () {
+    yield* loadSavedRates;
+    return rates;
+  });
+
+  return { readSummary, refreshRates, getRateTable: getRateTable(), awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

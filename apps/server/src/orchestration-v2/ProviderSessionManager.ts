@@ -593,18 +593,24 @@ export const layerWithOptions = (
           );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
-          if (Option.isNone(serverSettings))
+          if (Option.isNone(serverSettings)) {
+            const threadBrowser = yield* projectionStore.getThread(threadId).pipe(
+              Effect.map((thread) => thread.toolOverrides?.browserAccess),
+              Effect.orElseSucceed(() => undefined),
+            );
             return {
               mcpProject: undefined,
-              browser: true,
+              browser: threadBrowser !== false,
               device: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
+          }
           let settingsRead: ServerSettingsValue | undefined;
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
             settingsRead = settings;
             const thread = yield* projectionStore.getThread(threadId);
+            const threadAllowsBrowser = thread.toolOverrides?.browserAccess !== false;
             const mcpProject = {
               id: thread.projectId,
               servers: new Set(
@@ -627,7 +633,9 @@ export const layerWithOptions = (
               if (Option.isNone(project))
                 return {
                   mcpProject,
-                  browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
+                  browser:
+                    threadAllowsBrowser &&
+                    (browserOverridden ? false : settings.enableAgentBrowserAccess),
                   device:
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
@@ -642,7 +650,7 @@ export const layerWithOptions = (
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
               mcpProject,
-              browser: effective.enableAgentBrowserAccess,
+              browser: threadAllowsBrowser && effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
               tools: yield* withEnvironmentReferences(
                 threadId,

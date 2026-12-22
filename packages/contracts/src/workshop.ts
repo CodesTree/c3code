@@ -202,6 +202,16 @@ export const WorkshopAgentImportSource = Schema.Union([
 ]);
 export type WorkshopAgentImportSource = typeof WorkshopAgentImportSource.Type;
 
+export const WorkshopImportSecuritySeverity = Schema.Literals(["low", "medium", "high"]);
+export type WorkshopImportSecuritySeverity = typeof WorkshopImportSecuritySeverity.Type;
+
+export const WorkshopImportSecurityFinding = Schema.Struct({
+  severity: WorkshopImportSecuritySeverity,
+  file: ShortText,
+  message: MediumText,
+});
+export type WorkshopImportSecurityFinding = typeof WorkshopImportSecurityFinding.Type;
+
 export const WorkshopAgentImportPreview = Schema.Struct({
   sourceKind: Schema.Literals(["localPath", "githubUrl", "uploadedFiles"]),
   sourceSummary: ShortText,
@@ -217,6 +227,7 @@ export const WorkshopAgentImportPreview = Schema.Struct({
   worktreePolicy: WorkshopAgentWorktreePolicy,
   limits: WorkshopAgentLimits,
   warnings: Schema.Array(MediumText),
+  securityFindings: Schema.optional(Schema.Array(WorkshopImportSecurityFinding)),
 });
 export type WorkshopAgentImportPreview = typeof WorkshopAgentImportPreview.Type;
 
@@ -330,6 +341,13 @@ const WorkshopAgentsAction = Schema.Union([
     agentId: Id,
     projectId: ProjectId,
     startNew: Schema.optional(Schema.Boolean),
+    setupViaChat: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("assignModelToUnassigned"),
+    projectId: Schema.NullOr(ProjectId),
+    providerInstanceId: ProviderInstanceId,
+    model: ShortText,
   }),
   Schema.Struct({
     type: Schema.Literal("openTuningSession"),
@@ -419,6 +437,8 @@ export const WorkshopGroupRoomEventKind = Schema.Literals([
   "user",
   "member",
   "handoff",
+  "assignment",
+  "workflow_update",
   "settled",
   "bounded",
   "stopped",
@@ -482,7 +502,12 @@ export const WorkshopGroupRoom = Schema.Struct({
 });
 export type WorkshopGroupRoom = typeof WorkshopGroupRoom.Type;
 
-export const WorkshopInboxItemKind = Schema.Literals(["takeaway", "subagent_output", "pause_gate"]);
+export const WorkshopInboxItemKind = Schema.Literals([
+  "takeaway",
+  "subagent_output",
+  "pause_gate",
+  "learning_proposal",
+]);
 export type WorkshopInboxItemKind = typeof WorkshopInboxItemKind.Type;
 
 export const WorkshopPauseGateKind = Schema.Literals([
@@ -491,6 +516,7 @@ export const WorkshopPauseGateKind = Schema.Literals([
   "loop_limit",
   "product_decision",
   "recovery",
+  "escalation",
 ]);
 export type WorkshopPauseGateKind = typeof WorkshopPauseGateKind.Type;
 
@@ -534,6 +560,7 @@ export const WorkshopProjectSettings = Schema.Struct({
   activeExecutionStatus: WorkshopProjectExecutionStatus,
   agentTurnsUsed: NonNegativeInt,
   retriesUsed: NonNegativeInt,
+  verifyCommand: Schema.optional(Schema.NullOr(MediumText)),
   updatedAt: Schema.String,
 });
 export type WorkshopProjectSettings = typeof WorkshopProjectSettings.Type;
@@ -592,6 +619,7 @@ const WorkshopFactoryV2Action = Schema.Union([
     maxRetries: Schema.optional(
       Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(10)),
     ),
+    verifyCommand: Schema.optional(Schema.NullOr(MediumText)),
   }),
   Schema.Struct({
     type: Schema.Literal("sendGroupMessage"),

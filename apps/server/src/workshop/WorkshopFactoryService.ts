@@ -5,7 +5,6 @@ import {
   NonNegativeInt,
   ProjectId,
   ThreadId,
-  UsageDay,
   WorkshopFactoryV2Error,
   type WorkshopAgentProfile,
   type WorkshopAgentSessionRecord,
@@ -21,7 +20,6 @@ import {
   type WorkshopPauseGateKind,
   type WorkshopProjectExecutionStatus,
   type WorkshopProjectSettings,
-  type WorkshopSpendSummary,
 } from "@t3tools/contracts";
 import { parseAgentSummons } from "@t3tools/shared/composerTrigger";
 import * as Context from "effect/Context";
@@ -36,8 +34,8 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as UsageService from "../usage/UsageService.ts";
 import * as WorkshopAgentsService from "./WorkshopAgentsService.ts";
+import * as WorkshopExecutionPolicy from "./WorkshopExecutionPolicy.ts";
 import * as WorkshopGroupRoomsService from "./WorkshopGroupRoomsService.ts";
 import { slugifyAgentName } from "./starterAgents.ts";
 
@@ -49,6 +47,7 @@ interface ProjectSettingsRow {
   readonly active_execution_status: WorkshopProjectExecutionStatus;
   readonly agent_turns_used: number;
   readonly retries_used: number;
+  readonly verify_command: string | null;
   readonly updated_at: string;
 }
 
@@ -169,10 +168,6 @@ function selectTargetAgentsForGoal(
   return matched;
 }
 
-function formatUsageDay(dt: DateTime.Utc): UsageDay {
-  return UsageDay.make(DateTime.formatIsoDateUtc(dt));
-}
-
 export class WorkshopFactoryService extends Context.Service<
   WorkshopFactoryService,
   {
@@ -191,8 +186,8 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const agentsService = yield* WorkshopAgentsService.WorkshopAgentsService;
+  const executionPolicy = yield* WorkshopExecutionPolicy.WorkshopExecutionPolicy;
   const groupRooms = yield* WorkshopGroupRoomsService.WorkshopGroupRoomsService;
-  const usageServiceOption = yield* Effect.serviceOption(UsageService.UsageService);
 
   const ensureProjectDefaults = Effect.fn("WorkshopFactoryService.ensureProjectDefaults")(
     function* (projectId: ProjectId) {
@@ -200,7 +195,7 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const [existing] = yield* sql<ProjectSettingsRow>`
         SELECT project_id, max_spend_usd, max_agent_turns, max_retries,
-          active_execution_status, agent_turns_used, retries_used, updated_at
+          active_execution_status, agent_turns_used, retries_used, verify_command, updated_at
         FROM workshop_project_settings
         WHERE project_id = ${projectId}
       `;
@@ -208,9 +203,9 @@ const make = Effect.gen(function* () {
         yield* sql`
           INSERT OR IGNORE INTO workshop_project_settings(
             project_id, max_spend_usd, max_agent_turns, max_retries,
-            active_execution_status, agent_turns_used, retries_used, updated_at
+            active_execution_status, agent_turns_used, retries_used, verify_command, updated_at
           )
-          VALUES(${projectId}, 25.0, 12, 2, 'idle', 0, 0, ${now})
+          VALUES(${projectId}, 25.0, 12, 2, 'idle', 0, 0, NULL, ${now})
         `;
       }
 
@@ -232,7 +227,7 @@ const make = Effect.gen(function* () {
 
       const [settingsRow] = yield* sql<ProjectSettingsRow>`
         SELECT project_id, max_spend_usd, max_agent_turns, max_retries,
-          active_execution_status, agent_turns_used, retries_used, updated_at
+          active_execution_status, agent_turns_used, retries_used, verify_command, updated_at
         FROM workshop_project_settings
         WHERE project_id = ${projectId}
       `;
@@ -245,6 +240,7 @@ const make = Effect.gen(function* () {
         activeExecutionStatus: settingsRow.active_execution_status,
         agentTurnsUsed: NonNegativeInt.make(Math.max(0, settingsRow.agent_turns_used)),
         retriesUsed: NonNegativeInt.make(Math.max(0, settingsRow.retries_used)),
+        verifyCommand: settingsRow.verify_command ?? null,
         updatedAt: settingsRow.updated_at,
       } satisfies WorkshopProjectSettings;
     },
@@ -321,84 +317,8 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const computeSpendSummary = Effect.fn("WorkshopFactoryService.computeSpendSummary")(function* (
-    capUsd: number,
-  ) {
-    if (Option.isNone(usageServiceOption)) {
-      return {
-        measuredCostUsd: 0,
-        estimatedCostUsd: 0,
-        totalInputTokens: NonNegativeInt.make(0),
-        totalOutputTokens: NonNegativeInt.make(0),
-        unpricedRecords: NonNegativeInt.make(0),
-        pricingStatus: "unavailable",
-        capUsd,
-        isOverCap: false,
-      } satisfies WorkshopSpendSummary;
-    }
-
-    const nowUtc = yield* DateTime.now;
-    const sinceUtc = DateTime.subtract(nowUtc, { days: 30 });
-    const summaryOption = yield* usageServiceOption.value
-      .readSummary({
-        sinceDay: formatUsageDay(sinceUtc),
-        untilDay: formatUsageDay(nowUtc),
-        timeZone: "UTC",
-        provisional: true,
-        maxStaleMs: 60_000,
-      })
-      .pipe(Effect.option);
-
-    if (Option.isNone(summaryOption)) {
-      return {
-        measuredCostUsd: 0,
-        estimatedCostUsd: 0,
-        totalInputTokens: NonNegativeInt.make(0),
-        totalOutputTokens: NonNegativeInt.make(0),
-        unpricedRecords: NonNegativeInt.make(0),
-        pricingStatus: "unavailable",
-        capUsd,
-        isOverCap: false,
-      } satisfies WorkshopSpendSummary;
-    }
-
-    let measuredCostUsd = 0;
-    let estimatedCostUsd = 0;
-    let totalInputTokens = 0;
-    let totalOutputTokens = 0;
-    let unpricedRecords = 0;
-    for (const bucket of summaryOption.value.buckets) {
-      if (bucket.costSource === "providerReported") {
-        measuredCostUsd += bucket.costUsd;
-      } else if (bucket.costSource === "modelPriced") {
-        estimatedCostUsd += bucket.costUsd;
-      }
-      totalInputTokens +=
-        bucket.totals.uncachedInputTokens +
-        bucket.totals.cachedInputTokens +
-        bucket.totals.cacheCreationTokens;
-      totalOutputTokens += bucket.totals.outputTokens;
-      unpricedRecords += bucket.unpricedRecords;
-    }
-
-    const totalCostUsd = measuredCostUsd + estimatedCostUsd;
-    const pricingStatus =
-      measuredCostUsd > 0 && estimatedCostUsd === 0
-        ? "measured"
-        : estimatedCostUsd > 0 || measuredCostUsd > 0
-          ? "estimated"
-          : "unavailable";
-    return {
-      measuredCostUsd: Math.round(measuredCostUsd * 10_000) / 10_000,
-      estimatedCostUsd: Math.round(estimatedCostUsd * 10_000) / 10_000,
-      totalInputTokens: NonNegativeInt.make(Math.max(0, Math.round(totalInputTokens))),
-      totalOutputTokens: NonNegativeInt.make(Math.max(0, Math.round(totalOutputTokens))),
-      unpricedRecords: NonNegativeInt.make(Math.max(0, Math.round(unpricedRecords))),
-      pricingStatus,
-      capUsd,
-      isOverCap: capUsd > 0 && totalCostUsd >= capUsd,
-    } satisfies WorkshopSpendSummary;
-  });
+  const computeSpendSummary = (projectId: ProjectId, capUsd: number) =>
+    executionPolicy.computeProjectSpendSummary(projectId, capUsd);
 
   const launchIsolatedWorkerSession = Effect.fn(
     "WorkshopFactoryService.launchIsolatedWorkerSession",
@@ -458,6 +378,18 @@ const make = Effect.gen(function* () {
       }
     }
 
+    const runtimeMode = yield* executionPolicy.resolveRuntimeModeForAgent({
+      providerInstanceId: modelSelection.instanceId,
+      askBeforeActing: input.ownerAgent.askBeforeActing,
+      starterKey: input.ownerAgent.starterKey,
+      actions: input.ownerAgent.actions,
+    });
+    const toolOverrides = yield* executionPolicy.buildToolOverridesForAgent({
+      projectId: input.projectId,
+      enabledMcpServers: input.ownerAgent.enabledMcpServers,
+      browserPreview: input.ownerAgent.actions.browserPreview,
+    });
+
     const commandId = CommandId.make(
       `workshop-work:${input.ownerAgent.id}:${yield* random.uuidV4()}`,
     );
@@ -468,8 +400,9 @@ const make = Effect.gen(function* () {
       title: `[${input.ownerAgent.name}] ${input.title}`.slice(0, 120),
       titleRenamed: true,
       modelSelection,
-      runtimeMode: "approval-required",
+      runtimeMode,
       interactionMode: "default",
+      ...(toolOverrides !== undefined ? { toolOverrides } : {}),
       workspaceStrategy,
       initialMessage: {
         messageId,
@@ -711,7 +644,7 @@ const make = Effect.gen(function* () {
       decidedAt: row.decided_at,
     }));
 
-    const spend = yield* computeSpendSummary(settings.maxSpendUsd);
+    const spend = yield* computeSpendSummary(projectId, settings.maxSpendUsd);
     const rooms = yield* groupRooms.listRooms(projectId, availableAgents);
     return {
       projectId,
@@ -751,7 +684,7 @@ const make = Effect.gen(function* () {
     }
 
     const now = DateTime.formatIso(yield* DateTime.now);
-    const spend = yield* computeSpendSummary(settings.maxSpendUsd);
+    const spend = yield* computeSpendSummary(projectId, settings.maxSpendUsd);
     if (spend.isOverCap) {
       yield* sql`
         UPDATE workshop_project_settings
@@ -808,7 +741,7 @@ const make = Effect.gen(function* () {
       }
 
       const now = DateTime.formatIso(yield* DateTime.now);
-      const spend = yield* computeSpendSummary(settings.maxSpendUsd);
+      const spend = yield* computeSpendSummary(projectId, settings.maxSpendUsd);
       if (spend.isOverCap) {
         yield* sql`
         UPDATE workshop_project_settings
@@ -929,11 +862,16 @@ const make = Effect.gen(function* () {
 
     if (action.type === "updateSettings") {
       const current = yield* ensureProjectDefaults(action.projectId);
+      const nextVerifyCommand =
+        action.verifyCommand === undefined
+          ? (current.verifyCommand ?? null)
+          : action.verifyCommand?.trim() || null;
       yield* sql`
         UPDATE workshop_project_settings
         SET max_spend_usd = ${action.maxSpendUsd ?? current.maxSpendUsd},
             max_agent_turns = ${action.maxAgentTurns ?? current.maxAgentTurns},
             max_retries = ${action.maxRetries ?? current.maxRetries},
+            verify_command = ${nextVerifyCommand},
             updated_at = ${now}
         WHERE project_id = ${action.projectId}
       `;
@@ -1183,15 +1121,13 @@ const make = Effect.gen(function* () {
         targets = selectTargetAgentsForGoal(trimmed, roster);
       }
 
-      // Enforce per-agent runtime limits (spend & turns) alongside project-wide limits.
-      const spendSnapshot = yield* computeSpendSummary(settings.maxSpendUsd);
-      const totalSpendUsd = spendSnapshot.measuredCostUsd + spendSnapshot.estimatedCostUsd;
+      // Enforce per-agent project-scoped runtime limits (spend, turns, tokens) via WorkshopExecutionPolicy.
       for (const candidate of targets) {
-        if (
-          candidate.limits.maxSpendUsd !== null &&
-          candidate.limits.maxSpendUsd > 0 &&
-          totalSpendUsd >= candidate.limits.maxSpendUsd
-        ) {
+        const limitCheck = yield* executionPolicy.checkAgentLimits({
+          projectId: action.projectId,
+          agent: candidate,
+        });
+        if (!limitCheck.ok) {
           yield* sql`
             UPDATE workshop_project_settings
             SET active_execution_status = 'paused', updated_at = ${now}
@@ -1200,33 +1136,13 @@ const make = Effect.gen(function* () {
           yield* insertInboxItem({
             projectId: action.projectId,
             kind: "pause_gate",
-            gateKind: "budget_limit",
-            title: `${candidate.name} spend cap reached ($${candidate.limits.maxSpendUsd.toFixed(2)})`,
-            body: `Agent "${candidate.name}" reached its configured spend cap ($${candidate.limits.maxSpendUsd.toFixed(2)}). Increase the agent cap or approve resuming.`,
+            gateKind: limitCheck.reason === "budgetExceeded" ? "budget_limit" : "loop_limit",
+            title: limitCheck.title,
+            body: limitCheck.body,
             agentId: candidate.id,
             threadId: null,
           });
-          return yield* budgetExceeded;
-        }
-        if (
-          candidate.limits.maxTurns !== null &&
-          settings.agentTurnsUsed >= candidate.limits.maxTurns
-        ) {
-          yield* sql`
-            UPDATE workshop_project_settings
-            SET active_execution_status = 'paused', updated_at = ${now}
-            WHERE project_id = ${action.projectId}
-          `;
-          yield* insertInboxItem({
-            projectId: action.projectId,
-            kind: "pause_gate",
-            gateKind: "loop_limit",
-            title: `${candidate.name} turn limit reached (${candidate.limits.maxTurns})`,
-            body: `Agent "${candidate.name}" reached its configured turn limit (${candidate.limits.maxTurns}). Review progress and approve resuming.`,
-            agentId: candidate.id,
-            threadId: null,
-          });
-          return yield* loopLimitExceeded;
+          return yield* limitCheck.reason === "budgetExceeded" ? budgetExceeded : loopLimitExceeded;
         }
       }
 
@@ -1349,6 +1265,10 @@ const make = Effect.gen(function* () {
       if (!session || !session.worktreePath || !session.branch) {
         return yield* gitError;
       }
+      const ownerAgent = yield* agentsService.getAgentProfile(session.agentId, action.projectId);
+      if (!ownerAgent.actions.gitLocalCommit) {
+        return yield* new WorkshopFactoryV2Error({ reason: "denied" });
+      }
       // Never commit directly against the user's root checkout.
       if (session.worktreePath === projectOption.value.workspaceRoot) {
         return yield* gitError;
@@ -1470,4 +1390,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(WorkshopFactoryService, make);
+export const layer = Layer.effect(WorkshopFactoryService, make).pipe(
+  Layer.provide(WorkshopExecutionPolicy.layer),
+);

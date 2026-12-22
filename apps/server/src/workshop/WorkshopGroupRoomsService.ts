@@ -3,7 +3,6 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  UsageDay,
   WorkshopFactoryV2Error,
   type WorkshopAgentColor,
   type WorkshopAgentProfile,
@@ -26,8 +25,8 @@ import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as UsageService from "../usage/UsageService.ts";
 import * as WorkshopAgentsService from "./WorkshopAgentsService.ts";
+import * as WorkshopExecutionPolicy from "./WorkshopExecutionPolicy.ts";
 import * as WorkshopGroupTurnRunner from "./WorkshopGroupTurnRunner.ts";
 import {
   MAX_DISCUSSION_MESSAGES,
@@ -130,10 +129,6 @@ const mapError = Effect.mapError((error: unknown) => {
   return unavailable;
 });
 
-function formatUsageDay(dt: DateTime.Utc): UsageDay {
-  return UsageDay.make(DateTime.formatIsoDateUtc(dt));
-}
-
 export class WorkshopGroupRoomsService extends Context.Service<
   WorkshopGroupRoomsService,
   {
@@ -191,8 +186,8 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const projects = yield* ProjectService.ProjectService;
   const agentsService = yield* WorkshopAgentsService.WorkshopAgentsService;
+  const executionPolicy = yield* WorkshopExecutionPolicy.WorkshopExecutionPolicy;
   const turnRunner = yield* WorkshopGroupTurnRunner.WorkshopGroupTurnRunner;
-  const usageServiceOption = yield* Effect.serviceOption(UsageService.UsageService);
   const serviceScope = yield* Scope.Scope;
   const activeFibersRef = yield* Ref.make<Map<string, Fiber.Fiber<void, never>>>(new Map());
 
@@ -371,27 +366,12 @@ const make = Effect.gen(function* () {
     return yield* Effect.forEach(rows, (row) => hydrateRoom(row, byId));
   }, mapError);
 
-  const checkSpendCapUsd = Effect.fn("WorkshopGroupRoomsService.checkSpendCapUsd")(function* () {
-    if (Option.isNone(usageServiceOption)) return 0;
-    const nowUtc = yield* DateTime.now;
-    const sinceUtc = DateTime.subtract(nowUtc, { days: 30 });
-    const summaryOption = yield* usageServiceOption.value
-      .readSummary({
-        sinceDay: formatUsageDay(sinceUtc),
-        untilDay: formatUsageDay(nowUtc),
-        timeZone: "UTC",
-        provisional: true,
-        maxStaleMs: 60_000,
-      })
-      .pipe(Effect.option);
-    if (Option.isNone(summaryOption)) return 0;
-    let total = 0;
-    for (const bucket of summaryOption.value.buckets) {
-      if (bucket.costSource === "providerReported" || bucket.costSource === "modelPriced") {
-        total += bucket.costUsd;
-      }
-    }
-    return total;
+  const checkSpendCapUsd = Effect.fn("WorkshopGroupRoomsService.checkSpendCapUsd")(function* (
+    projectId: ProjectId,
+    capUsd: number,
+  ) {
+    const summary = yield* executionPolicy.computeProjectSpendSummary(projectId, capUsd);
+    return summary.measuredCostUsd + summary.estimatedCostUsd;
   });
 
   const driveDiscussion = Effect.fn("WorkshopGroupRoomsService.driveDiscussion")(function* (input: {
@@ -544,7 +524,10 @@ const make = Effect.gen(function* () {
           stoppedEarly = true;
           break;
         }
-        const totalSpendUsd = yield* checkSpendCapUsd();
+        const totalSpendUsd = yield* checkSpendCapUsd(
+          input.projectId,
+          settingsRow?.max_spend_usd ?? 0,
+        );
         if (
           settingsRow &&
           settingsRow.max_spend_usd > 0 &&
@@ -1271,4 +1254,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(WorkshopGroupRoomsService, make);
+export const layer = Layer.effect(WorkshopGroupRoomsService, make).pipe(
+  Layer.provide(WorkshopExecutionPolicy.layer),
+);
