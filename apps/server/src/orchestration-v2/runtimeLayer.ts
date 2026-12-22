@@ -72,8 +72,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
-import * as WorkshopAgentSummons from "../workshop/WorkshopAgentSummons.ts";
-import * as WorkshopSessionGraph from "../workshop/WorkshopSessionGraph.ts";
+import * as WorkshopTurnEnricher from "../workshop/WorkshopTurnEnricher.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
@@ -190,8 +189,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
       TurnItemPositionStore.layer,
-      WorkshopAgentSummons.layer,
-      WorkshopSessionGraph.layer,
+      WorkshopTurnEnricher.layer,
     ),
   ),
 );
@@ -202,8 +200,7 @@ const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer
       layerEventSink,
       McpAppModelContext.layer,
       layerProviderSessionManagerProvided,
-      WorkshopAgentSummons.layer,
-      WorkshopSessionGraph.layer,
+      WorkshopTurnEnricher.layer,
     ),
   ),
 );

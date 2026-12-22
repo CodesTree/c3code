@@ -304,15 +304,25 @@ function WorkshopRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+  const updateWorkshopFlag = (patch: {
+    readonly workshopEnabled?: boolean;
+    readonly sessionGraphEnabled?: boolean;
+    readonly workshopFactoryEnabled?: boolean;
+  }) => {
+    updateSettings(patch);
+    persistClientSettingsUpdate((current) => ({ ...current, ...patch }));
+  };
   return (
     <SettingsRow
+      serverScoped
       {...searchableSetting("workshop")}
-      devicePreference
-      description={gt`Enable Workshop features on this device.`}
+      settingKeys={["workshopEnabled"]}
+      description={gt`Enable Workshop features (Session Graph, &agent summons, and Software Factory) on this server.`}
       control={
-        <Switch
+        <ScopedSwitch
+          settingKeys={["workshopEnabled"]}
           checked={settings.workshopEnabled}
-          onCheckedChange={(workshopEnabled) => updateSettings({ workshopEnabled })}
+          onCheckedChange={(checked) => updateWorkshopFlag({ workshopEnabled: Boolean(checked) })}
           aria-label={gt`Workshop`}
         />
       }
@@ -320,26 +330,32 @@ function WorkshopRow() {
       {settings.workshopEnabled ? (
         <>
           <SettingsRow
+            serverScoped
             title={gt`Session graph`}
-            devicePreference
+            settingKeys={["sessionGraphEnabled"]}
             description={gt`View an auto-wired live map of Factory and everyday coding sessions across projects.`}
             control={
-              <Switch
+              <ScopedSwitch
+                settingKeys={["sessionGraphEnabled"]}
                 checked={settings.sessionGraphEnabled}
-                onCheckedChange={(sessionGraphEnabled) => updateSettings({ sessionGraphEnabled })}
+                onCheckedChange={(checked) =>
+                  updateWorkshopFlag({ sessionGraphEnabled: Boolean(checked) })
+                }
                 aria-label={gt`Session graph`}
               />
             }
           />
           <SettingsRow
+            serverScoped
             title={gt`Software factory`}
-            devicePreference
-            description={gt`Manage reusable agent profiles, coordinate in a Foreman-led Group Chat, and track sessions, spend, and pause gates per project.`}
+            settingKeys={["workshopFactoryEnabled"]}
+            description={gt`Manage reusable agent profiles, coordinate in Group Chat rooms and workflows, and track sessions, spend, and pause gates per project.`}
             control={
-              <Switch
+              <ScopedSwitch
+                settingKeys={["workshopFactoryEnabled"]}
                 checked={settings.workshopFactoryEnabled}
-                onCheckedChange={(workshopFactoryEnabled) =>
-                  updateSettings({ workshopFactoryEnabled })
+                onCheckedChange={(checked) =>
+                  updateWorkshopFlag({ workshopFactoryEnabled: Boolean(checked) })
                 }
                 aria-label={gt`Software factory`}
               />

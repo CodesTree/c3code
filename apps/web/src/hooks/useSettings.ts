@@ -370,19 +370,41 @@ const modelPreferencesMigrationTargetsAtom = Atom.make((get) =>
   }),
 ).pipe(Atom.withLabel("web-model-preferences-migration-targets"));
 
+function workshopFlagsMigrationPatch(
+  serverSettings: ServerSettings,
+  clientSettings: ClientSettings,
+) {
+  const patch: {
+    workshopEnabled?: boolean;
+    workshopFactoryEnabled?: boolean;
+    sessionGraphEnabled?: boolean;
+  } = {};
+  if (clientSettings.workshopEnabled && !serverSettings.workshopEnabled) {
+    patch.workshopEnabled = true;
+  }
+  if (clientSettings.workshopFactoryEnabled && !serverSettings.workshopFactoryEnabled) {
+    patch.workshopFactoryEnabled = true;
+  }
+  if (clientSettings.sessionGraphEnabled && !serverSettings.sessionGraphEnabled) {
+    patch.sessionGraphEnabled = true;
+  }
+  return Object.keys(patch).length > 0 ? patch : null;
+}
+
 function migrateModelPreferences(): void {
   if (clientSettingsHydrationStatus !== "ready") return;
   for (const { environmentId, generation, settings } of appAtomRegistry.get(
     modelPreferencesMigrationTargetsAtom,
   )) {
     if (attemptedMigrationGenerations.get(environmentId) === generation) continue;
-    const patch = modelPreferencesMigrationPatch(settings, clientSettingsSnapshot);
-    if (!patch) continue;
+    const modelPatch = modelPreferencesMigrationPatch(settings, clientSettingsSnapshot);
+    const workshopPatch = workshopFlagsMigrationPatch(settings, clientSettingsSnapshot);
+    if (!modelPatch && !workshopPatch) continue;
     attemptedMigrationGenerations.set(environmentId, generation);
     void runAtomCommand(
       appAtomRegistry,
       serverEnvironment.updateSettings,
-      { environmentId, input: { patch } },
+      { environmentId, input: { patch: { ...modelPatch, ...workshopPatch } } },
       { reportFailure: false },
     );
   }

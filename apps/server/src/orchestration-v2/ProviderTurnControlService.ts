@@ -21,8 +21,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
-import * as WorkshopAgentSummons from "../workshop/WorkshopAgentSummons.ts";
-import * as WorkshopSessionGraph from "../workshop/WorkshopSessionGraph.ts";
+import * as WorkshopTurnEnricher from "../workshop/WorkshopTurnEnricher.ts";
 import { isSlashCommandMessage, withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -113,7 +112,6 @@ export const layer: Layer.Layer<
   | McpAppModelContext.McpAppModelContext
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
-  | WorkshopSessionGraph.WorkshopSessionGraph
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
@@ -121,9 +119,8 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
-    const workshopSessionGraph = yield* WorkshopSessionGraph.WorkshopSessionGraph;
-    const workshopAgentSummons = yield* Effect.serviceOption(
-      WorkshopAgentSummons.WorkshopAgentSummons,
+    const workshopTurnEnricher = yield* Effect.serviceOption(
+      WorkshopTurnEnricher.WorkshopTurnEnricher,
     );
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
@@ -442,18 +439,11 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
-          const linkedGraphContext = isSlashCommandMessage(message)
-            ? ""
-            : yield* WorkshopSessionGraph.forProvider(workshopSessionGraph, input.threadId);
-          const summonedAgentContext = isSlashCommandMessage(message)
-            ? ""
-            : yield* WorkshopAgentSummons.forProvider(workshopAgentSummons, {
-                threadId: input.threadId,
-                text: message.text,
-              });
-          const linkedContext = [linkedGraphContext, summonedAgentContext]
-            .filter((part) => part !== "")
-            .join("\n\n");
+          const linkedContext = yield* WorkshopTurnEnricher.forProvider(workshopTurnEnricher, {
+            threadId: input.threadId,
+            text: message.text,
+            isSlashCommand: isSlashCommandMessage(message),
+          });
           const steerText = withMessageSenderNote(
             message,
             projectComposerContextForProvider({
