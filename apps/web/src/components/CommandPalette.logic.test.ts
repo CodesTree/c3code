@@ -7,6 +7,7 @@ import {
   buildThreadActionItems,
   filterCommandPaletteGroups,
   reduceCommandPaletteUiState,
+  reconcileSidebarProjectScopeForSelection,
   resolveAddProjectEntry,
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
@@ -383,5 +384,31 @@ describe("command palette search return", () => {
     state = reduceCommandPaletteSearchState(state, { type: "back" });
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
+  });
+});
+
+describe("reconcileSidebarProjectScopeForSelection", () => {
+  it("leaves an unfiltered sidebar untouched", () => {
+    expect(reconcileSidebarProjectScopeForSelection([], "project-new")).toBeNull();
+  });
+
+  it("leaves the scope untouched when the selected project is already in scope", () => {
+    expect(reconcileSidebarProjectScopeForSelection(["project-new"], "project-new")).toBeNull();
+    expect(
+      reconcileSidebarProjectScopeForSelection(["project-c3", "project-new"], "project-new"),
+    ).toBeNull();
+  });
+
+  it("switches a single-project scope to the newly selected project", () => {
+    expect(reconcileSidebarProjectScopeForSelection(["project-c3"], "project-new")).toEqual([
+      "project-new",
+    ]);
+  });
+
+  it("widens multi-project scopes or unknown group keys to all projects", () => {
+    expect(
+      reconcileSidebarProjectScopeForSelection(["project-c3", "project-other"], "project-new"),
+    ).toEqual([]);
+    expect(reconcileSidebarProjectScopeForSelection(["project-c3"], null)).toEqual([]);
   });
 });

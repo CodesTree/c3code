@@ -1002,3 +1002,21 @@ export function newThreadNoProjectIndex(
   const pinnedCount = projects.filter((entry) => entry.pinned).length;
   return Math.min(pinnedCount + 1, projects.length);
 }
+
+/**
+ * Computes the updated sidebar project scope keys when the user opens or adds a project
+ * from the Command Palette. Returns `null` when the existing scope already covers it.
+ */
+export function reconcileSidebarProjectScopeForSelection(
+  currentScopeKeys: readonly string[],
+  selectedProjectScopeKey: string | null,
+): readonly string[] | null {
+  if (currentScopeKeys.length === 0) return null;
+  if (selectedProjectScopeKey !== null && currentScopeKeys.includes(selectedProjectScopeKey)) {
+    return null;
+  }
+  if (currentScopeKeys.length === 1 && selectedProjectScopeKey !== null) {
+    return [selectedProjectScopeKey];
+  }
+  return [];
+}

@@ -109,7 +109,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
-import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useHandleNewThread, writeLastUsedProjectKey } from "../hooks/useHandleNewThread";
+import { useUiStateStore } from "../uiStateStore";
 import { useActiveCopyReferenceTarget } from "../hooks/useActiveCopyReferenceTarget";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
@@ -223,6 +224,7 @@ import {
   buildCommandPaletteRows,
   enumerateCommandPaletteItems,
   newThreadNoProjectIndex,
+  reconcileSidebarProjectScopeForSelection,
   findHighlightedCommandPaletteItem,
   type CommandPaletteActionItem,
   type CommandPaletteOpenIntent,
@@ -301,6 +303,7 @@ import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import {
+  deriveLogicalProjectKeyFromSettings,
   isPickableProjectMember,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -752,21 +755,6 @@ function OpenCommandPaletteDialog(props: {
       await openProjectNewThread(projectRef);
     }
   };
-  const openAddedProject = async (
-    projectRef: ScopedProjectRef,
-    created: Project,
-    projectOpen: ReturnType<typeof captureProjectOpen>,
-  ): Promise<void> => {
-    // Project defaults read the synced record, but a lagging shell must not strand the draft.
-    const project =
-      addProjectDraftId === null
-        ? null
-        : ((await waitForProject(projectRef, 3_000).catch(() => null)) ?? {
-            ...created,
-            environmentId: projectRef.environmentId,
-          });
-    await openSyncedProject(projectRef, project, projectOpen);
-  };
   const createNewProject = useNewProject();
   const cloneLookupGeneration = useRef(0);
   const [isRemoteProjectLookingUp, setIsRemoteProjectLookingUp] = useState(false);
@@ -793,6 +781,46 @@ function OpenCommandPaletteDialog(props: {
       group,
     ]),
   );
+  const registerSelectedProject = (
+    projectRef: ScopedProjectRef,
+    project: Pick<EnvironmentProject, "id" | "environmentId" | "workspaceRoot"> | null,
+  ) => {
+    writeLastUsedProjectKey(projectRef);
+    const groupKey =
+      projectGroupByTargetKey.get(`${projectRef.environmentId}:${projectRef.projectId}`)
+        ?.projectKey ??
+      (project
+        ? deriveLogicalProjectKeyFromSettings(project, {
+            sidebarProjectGroupingMode: clientSettings.sidebarProjectGroupingMode,
+            sidebarProjectGroupingOverrides: clientSettings.sidebarProjectGroupingOverrides,
+          })
+        : null);
+    const uiState = useUiStateStore.getState();
+    const nextScopeKeys = reconcileSidebarProjectScopeForSelection(
+      uiState.sidebarProjectScopeKeys,
+      groupKey,
+    );
+    if (nextScopeKeys !== null) {
+      uiState.setSidebarProjectScopeKeys(nextScopeKeys);
+    }
+  };
+  const openAddedProject = async (
+    projectRef: ScopedProjectRef,
+    created: Project,
+    projectOpen: ReturnType<typeof captureProjectOpen>,
+  ): Promise<void> => {
+    // Wait for the new project shell to sync so handleNewThread sees its workspaceRoot and logical key.
+    const syncedProject = (await waitForProject(projectRef, 3_000).catch(() => null)) ?? {
+      ...created,
+      environmentId: projectRef.environmentId,
+    };
+    registerSelectedProject(projectRef, syncedProject);
+    await openSyncedProject(
+      projectRef,
+      addProjectDraftId === null ? null : syncedProject,
+      projectOpen,
+    );
+  };
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
   // A row's target record can change when another machine's copy loads, so the kept
   // order follows the project group instead.
@@ -1053,6 +1081,7 @@ function OpenCommandPaletteDialog(props: {
   );
 
   const openProjectFromSearch = async (project: (typeof projects)[number]) => {
+    registerSelectedProject(scopeProjectRef(project.environmentId, project.id), project);
     const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
     const groupedProjectKeys = group
       ? new Set(
@@ -1132,11 +1161,11 @@ function OpenCommandPaletteDialog(props: {
                 member.id === contextualProjectRef.projectId &&
                 isPickableProjectMember(member),
             );
-          await handleNewThread(
-            contextualProjectIsEligible
-              ? contextualProjectRef
-              : scopeProjectRef(project.environmentId, project.id),
-          );
+          const targetProjectRef = contextualProjectIsEligible
+            ? contextualProjectRef
+            : scopeProjectRef(project.environmentId, project.id);
+          registerSelectedProject(targetProjectRef, project);
+          await handleNewThread(targetProjectRef);
         },
       });
       if (scratchTargetEnvironmentId === null) return projectItems;
@@ -2451,6 +2480,7 @@ function OpenCommandPaletteDialog(props: {
       cwd,
     );
     if (existing) {
+      registerSelectedProject(scopeProjectRef(existing.environmentId, existing.id), existing);
       // Adding an archived project's folder again brings the project back.
       if (existing.archivedAt != null) {
         void updateProject({
