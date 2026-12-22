@@ -52,7 +52,12 @@ import { environmentServerConfigsAtom } from "../state/server";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { getClientSettings, useClientSettings } from "./useSettings";
-import { getLocalStorageItem, useLocalStorage } from "./useLocalStorage";
+import {
+  dispatchLocalStorageChange,
+  getLocalStorageItem,
+  setLocalStorageItem,
+  useLocalStorage,
+} from "./useLocalStorage";
 import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
@@ -69,6 +74,19 @@ export function readLastUsedProjectKey(): string | null {
     return getLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY, lastUsedProjectKeySchema);
   } catch {
     return null;
+  }
+}
+
+export function writeLastUsedProjectKey(projectRef: ScopedProjectRef): void {
+  try {
+    setLocalStorageItem(
+      LAST_USED_PROJECT_STORAGE_KEY,
+      scopedProjectKey(projectRef),
+      lastUsedProjectKeySchema,
+    );
+    dispatchLocalStorageChange(LAST_USED_PROJECT_STORAGE_KEY);
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
   }
 }
 

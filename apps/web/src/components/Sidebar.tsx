@@ -138,14 +138,14 @@ import {
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
-import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useHandleNewThread, writeLastUsedProjectKey } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
-import { useClientSettings } from "../hooks/useSettings";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -218,6 +218,7 @@ import {
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
+  resolveSidebarProjectSwitchAction,
   resolveSidebarReorderableThreadKeys,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
@@ -1336,6 +1337,42 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
+  });
+  const handleSelectProjectScopeKeys = useStableCallback((keys: readonly string[]) => {
+    setProjectScopeKeys(keys);
+    if (keys.length !== 1) return;
+    const selectedGroup = scopeGroups.find((group) => group.projectKey === keys[0]);
+    if (!selectedGroup) return;
+    const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
+    const viewedProjectRef = viewed
+      ? scopeProjectRef(viewed.environmentId, viewed.projectId)
+      : null;
+    const [entry] = buildSidebarProjectPickerEntries({
+      groups: [selectedGroup],
+      preferredProjectRef: viewedProjectRef,
+    });
+    const targetProject = entry?.targetProject ?? selectedGroup;
+    const targetProjectRef = scopeProjectRef(targetProject.environmentId, targetProject.id);
+    writeLastUsedProjectKey(targetProjectRef);
+    const switchAction = resolveSidebarProjectSwitchAction({
+      memberProjectRefs: selectedGroup.memberProjectRefs,
+      targetProjectRef,
+      viewedProjectRef,
+      routeUtilityPathname,
+      threads,
+      sortOrder: getClientSettings().sidebarThreadSortOrder,
+      now: new Date().toISOString(),
+    });
+    if (switchAction?.kind === "thread") {
+      if (isMobile) setOpenMobile(false);
+      void router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(switchAction.threadRef),
+      });
+    } else if (switchAction?.kind === "new-thread") {
+      if (isMobile) setOpenMobile(false);
+      void handleNewThread(switchAction.projectRef);
+    }
   });
   const handleProjectFolderContextMenu = useStableCallback(
     (
@@ -3607,7 +3644,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   primaryEnvironmentId={primaryEnvironmentId}
                   environmentMachineById={environmentMachineById}
                   keybindings={keybindings}
-                  onSetProjectScopeKeys={setProjectScopeKeys}
+                  onSetProjectScopeKeys={handleSelectProjectScopeKeys}
                   onToggleProjectScopeKey={toggleProjectScopeKey}
                   onOpenProjectSettings={openProjectSettings}
                   onOpenAddProject={openAddProjectCommandPalette}

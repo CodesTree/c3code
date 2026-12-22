@@ -21,6 +21,7 @@ import {
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
   resolveSidebarDropTarget,
+  resolveSidebarProjectSwitchAction,
   sidebarMarkerId,
   planSidebarGroupMove,
   planSidebarThreadDrop,
@@ -1111,5 +1112,99 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
+  });
+});
+
+describe("resolveSidebarProjectSwitchAction", () => {
+  const c3Ref = { environmentId: localEnvironmentId, projectId: ProjectId.make("project-c3") };
+  const targetRef = {
+    environmentId: localEnvironmentId,
+    projectId: ProjectId.make("project-target"),
+  };
+
+  it("opens a new draft thread in the selected project when it has no active threads", () => {
+    const c3Thread = makeThreadFixture({
+      id: ThreadId.make("thread-c3"),
+      environmentId: localEnvironmentId,
+      projectId: c3Ref.projectId,
+    });
+    expect(
+      resolveSidebarProjectSwitchAction({
+        memberProjectRefs: [targetRef],
+        targetProjectRef: targetRef,
+        viewedProjectRef: c3Ref,
+        routeUtilityPathname: null,
+        threads: [c3Thread],
+        sortOrder: "updated_at",
+        now: "2026-04-01T00:00:00.000Z",
+      }),
+    ).toEqual({
+      kind: "new-thread",
+      projectRef: targetRef,
+    });
+  });
+
+  it("switches to the latest active thread in the selected project", () => {
+    const olderThread = makeThreadFixture({
+      id: ThreadId.make("thread-old"),
+      environmentId: localEnvironmentId,
+      projectId: targetRef.projectId,
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+    });
+    const newerThread = makeThreadFixture({
+      id: ThreadId.make("thread-new"),
+      environmentId: localEnvironmentId,
+      projectId: targetRef.projectId,
+      createdAt: "2026-03-02T00:00:00.000Z",
+      updatedAt: "2026-03-02T00:00:00.000Z",
+    });
+    const settledThread = makeThreadFixture({
+      id: ThreadId.make("thread-settled"),
+      environmentId: localEnvironmentId,
+      projectId: targetRef.projectId,
+      createdAt: "2026-03-03T00:00:00.000Z",
+      updatedAt: "2026-03-03T00:00:00.000Z",
+      settledOverride: "settled",
+    });
+    expect(
+      resolveSidebarProjectSwitchAction({
+        memberProjectRefs: [targetRef],
+        targetProjectRef: targetRef,
+        viewedProjectRef: c3Ref,
+        routeUtilityPathname: null,
+        threads: [olderThread, newerThread, settledThread],
+        sortOrder: "updated_at",
+        now: "2026-04-01T00:00:00.000Z",
+      }),
+    ).toEqual({
+      kind: "thread",
+      threadRef: scopeThreadRef(localEnvironmentId, newerThread.id),
+    });
+  });
+
+  it("stays in place when already viewing a thread in the selected project or on a utility page", () => {
+    expect(
+      resolveSidebarProjectSwitchAction({
+        memberProjectRefs: [targetRef],
+        targetProjectRef: targetRef,
+        viewedProjectRef: targetRef,
+        routeUtilityPathname: null,
+        threads: [],
+        sortOrder: "updated_at",
+        now: "2026-04-01T00:00:00.000Z",
+      }),
+    ).toBeNull();
+    expect(
+      resolveSidebarProjectSwitchAction({
+        memberProjectRefs: [targetRef],
+        targetProjectRef: targetRef,
+        viewedProjectRef: c3Ref,
+        routeUtilityPathname: "/factory",
+        threads: [],
+        sortOrder: "updated_at",
+        now: "2026-04-01T00:00:00.000Z",
+      }),
+    ).toBeNull();
   });
 });

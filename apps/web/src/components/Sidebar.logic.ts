@@ -1601,3 +1601,63 @@ export function threadGroupDestinations(input: {
       machines.size > 1 ? input.environmentLabel(destination.projectRef.environmentId) : null,
   }));
 }
+
+export type SidebarProjectSwitchAction =
+  | { readonly kind: "thread"; readonly threadRef: ScopedThreadRef }
+  | { readonly kind: "new-thread"; readonly projectRef: ScopedProjectRef };
+
+/**
+ * Decides where the main chat pane should navigate when the user switches the sidebar's
+ * project dropdown to a single project group. Keeps utility pages (such as Software Factory)
+ * and already-matching project views in place.
+ */
+export function resolveSidebarProjectSwitchAction<
+  TThread extends ThreadSortInput &
+    ThreadSnoozeShell & {
+      readonly id: Thread["id"];
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId;
+      readonly archivedAt: string | null;
+      readonly settledOverride: Thread["settledOverride"];
+    },
+>(input: {
+  readonly memberProjectRefs: ReadonlyArray<ScopedProjectRef>;
+  readonly targetProjectRef: ScopedProjectRef;
+  readonly viewedProjectRef: ScopedProjectRef | null;
+  readonly routeUtilityPathname: string | null;
+  readonly threads: ReadonlyArray<TThread>;
+  readonly sortOrder: SidebarThreadSortOrder;
+  readonly now: string;
+}): SidebarProjectSwitchAction | null {
+  if (input.routeUtilityPathname !== null) return null;
+  const memberKeys = new Set(
+    input.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
+  );
+  if (
+    input.viewedProjectRef !== null &&
+    memberKeys.has(`${input.viewedProjectRef.environmentId}:${input.viewedProjectRef.projectId}`)
+  ) {
+    return null;
+  }
+  const latestThread =
+    sortThreads(
+      input.threads.filter(
+        (thread) =>
+          thread.archivedAt === null &&
+          thread.settledOverride !== "settled" &&
+          !effectiveSnoozed(thread, { now: input.now }) &&
+          memberKeys.has(`${thread.environmentId}:${thread.projectId}`),
+      ),
+      input.sortOrder,
+    )[0] ?? null;
+  if (latestThread !== null) {
+    return {
+      kind: "thread",
+      threadRef: scopeThreadRef(latestThread.environmentId, latestThread.id),
+    };
+  }
+  return {
+    kind: "new-thread",
+    projectRef: input.targetProjectRef,
+  };
+}
