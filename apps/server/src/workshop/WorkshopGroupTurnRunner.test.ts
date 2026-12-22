@@ -28,6 +28,8 @@ function makeFakeProviderInstance(options: {
   let openCalls = 0;
   let turnIndex = 0;
   const seenNativeHasTurns: boolean[] = [];
+  const seenPrompts: string[] = [];
+  const seenPolicies: ProviderAdapter.ProviderAdapterV2RuntimePolicy[] = [];
   const runtimeResponses: ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput[] = [];
 
   const adapter = {
@@ -71,6 +73,8 @@ function makeFakeProviderInstance(options: {
           startTurn: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
             Effect.gen(function* () {
               seenNativeHasTurns.push(Boolean(turnInput.nativeThreadHasTurns));
+              seenPrompts.push(turnInput.message.text);
+              seenPolicies.push(turnInput.runtimePolicy);
               const reply = options.replies[turnIndex] ?? "ok";
               turnIndex += 1;
               const providerTurnId = ProviderTurnId.make(`turn-${turnIndex}`);
@@ -84,6 +88,14 @@ function makeFakeProviderInstance(options: {
                   runAttemptId: turnInput.attemptId,
                   ordinal: PositiveInt.make(turnInput.providerTurnOrdinal),
                   status: "running",
+                  model: "executed-fast-model",
+                  turnTokenUsage: {
+                    usageStatus: "complete",
+                    usageScope: "main_agent",
+                    hasSubagents: false,
+                    inputTokens: 120,
+                    outputTokens: 45,
+                  },
                   startedAt: now,
                   updatedAt: now,
                 } as never,
@@ -159,6 +171,8 @@ function makeFakeProviderInstance(options: {
     instance,
     getOpenCalls: () => openCalls,
     seenNativeHasTurns,
+    seenPrompts,
+    seenPolicies,
     runtimeResponses,
   };
 }
@@ -195,12 +209,22 @@ describe("WorkshopGroupTurnRunner", () => {
           agentName: "Helper1",
           cwd: "/workspace/demo",
           modelSelection,
-          prompt: "Say hi to &hermes",
+          prompt: "BOOTSTRAP_PREAMBLE\n\nSay hi to &hermes",
+          warmPrompt: "Say hi to &hermes",
+          bootstrapFingerprint: "fp-v1",
         });
         assert.strictEqual(first.text, "Hi &hermes — hello!");
         assert.isFalse(first.interrupted);
+        assert.strictEqual(first.model, "executed-fast-model");
+        assert.strictEqual(first.turnTokenUsage?.inputTokens, 120);
         assert.strictEqual(fake.getOpenCalls(), 1);
         assert.deepStrictEqual(fake.seenNativeHasTurns, [false]);
+        assert.strictEqual(fake.seenPrompts[0], "BOOTSTRAP_PREAMBLE\n\nSay hi to &hermes");
+        assert.strictEqual(fake.seenPolicies[0]?.approvalPolicy, "never");
+        assert.strictEqual(
+          (fake.seenPolicies[0]?.sandboxPolicy as { readonly type?: string } | undefined)?.type,
+          "readOnly",
+        );
         assert.strictEqual(fake.runtimeResponses[0]?.decision, "decline");
 
         const second = yield* runner.runTurn({
@@ -210,11 +234,15 @@ describe("WorkshopGroupTurnRunner", () => {
           agentName: "Helper1",
           cwd: "/workspace/demo",
           modelSelection,
-          prompt: "Round 1 follow-up",
+          prompt: "BOOTSTRAP_PREAMBLE\n\nRound 1 follow-up",
+          warmPrompt: "Round 1 follow-up",
+          bootstrapFingerprint: "fp-v1",
         });
         assert.strictEqual(second.text, "(pass)");
         assert.strictEqual(fake.getOpenCalls(), 1);
         assert.deepStrictEqual(fake.seenNativeHasTurns, [false, true]);
+        // Warm turn with matching fingerprint sends delta only (no preamble cache busting).
+        assert.strictEqual(fake.seenPrompts[1], "Round 1 follow-up");
 
         yield* runner.evictRoom("room-1");
         yield* runner.runTurn({
@@ -224,9 +252,16 @@ describe("WorkshopGroupTurnRunner", () => {
           agentName: "Helper1",
           cwd: "/workspace/demo",
           modelSelection,
-          prompt: "After eviction",
+          prompt: "BOOTSTRAP_PREAMBLE\n\nFull replay + After eviction",
+          warmPrompt: "After eviction",
+          bootstrapFingerprint: "fp-v1",
         });
         assert.strictEqual(fake.getOpenCalls(), 2);
+        // Cold turn after eviction sends full coldPrompt with history replay.
+        assert.strictEqual(
+          fake.seenPrompts[2],
+          "BOOTSTRAP_PREAMBLE\n\nFull replay + After eviction",
+        );
       }).pipe(Effect.scoped, Effect.provide(runnerLayer));
     },
   );

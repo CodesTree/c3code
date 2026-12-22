@@ -29,15 +29,20 @@ import * as WorkshopAgentsService from "./WorkshopAgentsService.ts";
 import * as WorkshopExecutionPolicy from "./WorkshopExecutionPolicy.ts";
 import * as WorkshopGroupTurnRunner from "./WorkshopGroupTurnRunner.ts";
 import {
+  GROUP_ADDRESSED_NUDGE_SUFFIX,
   MAX_DISCUSSION_MESSAGES,
   MAX_DISCUSSION_ROUNDS,
   MAX_GROUP_ROOM_MEMBERS,
+  MAX_PEER_HOPS,
   MIN_GROUP_ROOM_MEMBERS,
   buildGroupDeltaLines,
-  buildGroupTurnPrompt,
+  buildGroupSessionBootstrap,
+  buildGroupTurnDelta,
+  computeBootstrapFingerprint,
   defaultGroupRoomName,
   findUnaddressedPeerMentions,
   isPassReply,
+  normalizeAskBodyHash,
   resolveMentionedMembers,
   rotateMembers,
 } from "./groupDiscussion.ts";
@@ -136,6 +141,16 @@ export class WorkshopGroupRoomsService extends Context.Service<
       projectId: ProjectId,
       availableAgents?: readonly WorkshopAgentProfile[],
     ) => Effect.Effect<readonly WorkshopGroupRoom[], WorkshopFactoryV2Error>;
+    readonly getRoom: (
+      projectId: ProjectId,
+      roomId: string,
+    ) => Effect.Effect<WorkshopGroupRoom, WorkshopFactoryV2Error>;
+    readonly appendWorkflowUpdate: (input: {
+      readonly roomId: string;
+      readonly content: string;
+      readonly relatedThreadId?: ThreadId | null;
+      readonly reason?: string | null;
+    }) => Effect.Effect<void, WorkshopFactoryV2Error>;
     readonly createRoom: (input: {
       readonly projectId: ProjectId;
       readonly name?: string;
@@ -416,6 +431,13 @@ const make = Effect.gen(function* () {
     let totalDiscussionMessages = initialRoom.events.filter(
       (ev) => ev.discussionId === input.discussionId && ev.kind === "member",
     ).length;
+    let peerHopCount = initialRoom.events.filter(
+      (ev) =>
+        ev.discussionId === input.discussionId &&
+        (ev.kind === "handoff" || ev.kind === "assignment"),
+    ).length;
+    const seenAskHashes = new Set<string>();
+    let leadAssignedAgentIds = new Set<string>();
 
     const userAddress = resolveMentionedMembers({
       text: input.userContent,
@@ -552,6 +574,40 @@ const make = Effect.gen(function* () {
           break;
         }
 
+        // Enforce per-agent limits before running this speaker's turn.
+        const speakerProfileOption = yield* agentsService
+          .getAgentProfile(speaker.agentId, input.projectId)
+          .pipe(Effect.option);
+        if (Option.isSome(speakerProfileOption)) {
+          const agentLimitCheck = yield* executionPolicy.checkAgentLimits({
+            projectId: input.projectId,
+            agent: speakerProfileOption.value,
+          });
+          if (!agentLimitCheck.ok) {
+            yield* appendRoomEvent({
+              roomId: input.roomId,
+              kind: "bounded",
+              agentId: speaker.agentId,
+              agentName: speaker.name,
+              agentSlug: speaker.slug,
+              agentColor: speaker.color,
+              roundIndex,
+              discussionId: input.discussionId,
+              content: `Paused: ${agentLimitCheck.title}`,
+              metadata: { reason: agentLimitCheck.reason },
+            });
+            const now = DateTime.formatIso(yield* DateTime.now);
+            yield* sql`
+              UPDATE workshop_group_rooms
+              SET status = 'paused', active_agent_id = NULL, active_round = ${roundIndex}, updated_at = ${now}
+              WHERE id = ${input.roomId}
+            `;
+            finishedCleanly = true;
+            stoppedEarly = true;
+            break;
+          }
+        }
+
         const roomSnapshot = yield* loadRoomOrFail(input.projectId, input.roomId);
         const watermark = watermarks.get(speaker.agentId) ?? 0;
         const delta = buildGroupDeltaLines({
@@ -562,6 +618,15 @@ const make = Effect.gen(function* () {
         if (delta.lines.length === 0) {
           continue;
         }
+        // Cold sessions (after restart/eviction) replay recent room history from seq 0 so zero context is lost.
+        const coldDelta =
+          watermark > 0
+            ? buildGroupDeltaLines({
+                events: roomSnapshot.events,
+                watermarkSeq: 0,
+                viewerAgentId: speaker.agentId,
+              })
+            : delta;
 
         const modelSelectionEither = yield* agentsService
           .resolveAgentModelSelection(speaker.agentId)
@@ -595,16 +660,33 @@ const make = Effect.gen(function* () {
           WHERE id = ${input.roomId}
         `;
 
-        const prompt = buildGroupTurnPrompt({
+        const assignedByLead =
+          leadMember && leadAssignedAgentIds.has(speaker.agentId) ? leadMember : null;
+        const speakerReplyRequired = replyRequired || assignedByLead !== null;
+        const bootstrap = buildGroupSessionBootstrap({
           roomName: roomSnapshot.name,
           purpose: roomSnapshot.purpose,
           notes: roomSnapshot.notes,
           viewer: speaker,
           members,
-          deltaLines: delta.lines,
           agentPreamble,
-          replyRequired,
         });
+        const bootstrapFingerprint = computeBootstrapFingerprint(bootstrap);
+        const coldDeltaText = buildGroupTurnDelta({
+          viewer: speaker,
+          members,
+          deltaLines: coldDelta.lines,
+          replyRequired: speakerReplyRequired,
+          assignedByLead,
+        });
+        const warmDeltaText = buildGroupTurnDelta({
+          viewer: speaker,
+          members,
+          deltaLines: delta.lines,
+          replyRequired: speakerReplyRequired,
+          assignedByLead,
+        });
+        const coldPrompt = `${bootstrap}\n\n${coldDeltaText}`;
 
         let turnResult = yield* turnRunner
           .runTurn({
@@ -614,28 +696,31 @@ const make = Effect.gen(function* () {
             agentName: speaker.name,
             cwd: workspaceRoot,
             modelSelection: resolvedModelSelection,
-            prompt,
+            prompt: coldPrompt,
+            warmPrompt: warmDeltaText,
+            bootstrapFingerprint,
           })
           .pipe(Effect.result);
 
-        // Hermes direct-address invariant: if the user explicitly addressed this member and it answered "(pass)", nudge once.
+        if (turnResult._tag === "Success" && turnResult.success.turnTokenUsage) {
+          yield* executionPolicy.recordRoomTurnUsage({
+            projectId: input.projectId,
+            roomId: input.roomId,
+            agentId: speaker.agentId,
+            providerInstanceId: resolvedModelSelection.instanceId,
+            model: turnResult.success.model ?? resolvedModelSelection.model,
+            usage: turnResult.success.turnTokenUsage,
+          });
+        }
+
+        // Hermes direct-address invariant: if the user or lead explicitly addressed this member and it answered "(pass)", nudge once.
         if (
           turnResult._tag === "Success" &&
           !turnResult.success.interrupted &&
-          replyRequired &&
+          speakerReplyRequired &&
           isPassReply(turnResult.success.text)
         ) {
-          const nudgePrompt = buildGroupTurnPrompt({
-            roomName: roomSnapshot.name,
-            purpose: roomSnapshot.purpose,
-            notes: roomSnapshot.notes,
-            viewer: speaker,
-            members,
-            deltaLines: delta.lines,
-            agentPreamble,
-            replyRequired: true,
-            isNudgeRetry: true,
-          });
+          const nudgeColdPrompt = `${coldPrompt}\n${GROUP_ADDRESSED_NUDGE_SUFFIX}`;
           turnResult = yield* turnRunner
             .runTurn({
               roomId: input.roomId,
@@ -644,9 +729,21 @@ const make = Effect.gen(function* () {
               agentName: speaker.name,
               cwd: workspaceRoot,
               modelSelection: resolvedModelSelection,
-              prompt: nudgePrompt,
+              prompt: nudgeColdPrompt,
+              warmPrompt: GROUP_ADDRESSED_NUDGE_SUFFIX.trim(),
+              bootstrapFingerprint,
             })
             .pipe(Effect.result);
+          if (turnResult._tag === "Success" && turnResult.success.turnTokenUsage) {
+            yield* executionPolicy.recordRoomTurnUsage({
+              projectId: input.projectId,
+              roomId: input.roomId,
+              agentId: speaker.agentId,
+              providerInstanceId: resolvedModelSelection.instanceId,
+              model: turnResult.success.model ?? resolvedModelSelection.model,
+              usage: turnResult.success.turnTokenUsage,
+            });
+          }
         }
 
         if (turnResult._tag === "Failure") {
@@ -714,7 +811,7 @@ const make = Effect.gen(function* () {
         roundVisibleMessages += 1;
         totalDiscussionMessages += 1;
 
-        // Detect peer mentions to emit inline Hermes-style handoff notice ("↳ helper1 asked hermes").
+        // Detect peer mentions to emit inline handoff or lead assignment notice with hop & SHA-256 dedup guards.
         const mentionedPeers = resolveMentionedMembers({
           text: replyText,
           members,
@@ -723,20 +820,71 @@ const make = Effect.gen(function* () {
           defaultAll: false,
         });
         if (mentionedPeers.members.length > 0 && !mentionedPeers.addressedEveryone) {
+          const askHash = normalizeAskBodyHash(
+            `${speaker.slug}->${mentionedPeers.members.map((p) => p.slug).join(",")}:${replyText}`,
+          );
+          if (seenAskHashes.has(askHash)) {
+            yield* appendRoomEvent({
+              roomId: input.roomId,
+              kind: "bounded",
+              roundIndex,
+              discussionId: input.discussionId,
+              content: "Paused: duplicate peer handoff detected.",
+              metadata: { reason: "duplicate_handoff" },
+            });
+            const now = DateTime.formatIso(yield* DateTime.now);
+            yield* sql`
+              UPDATE workshop_group_rooms
+              SET status = 'bounded', active_agent_id = NULL, active_round = ${roundIndex}, updated_at = ${now}
+              WHERE id = ${input.roomId}
+            `;
+            finishedCleanly = true;
+            stoppedEarly = true;
+            break;
+          }
+          seenAskHashes.add(askHash);
+          peerHopCount += 1;
+
           const askedSlugs = mentionedPeers.members.map((peer) => peer.slug);
           const askedNames = mentionedPeers.members.map((peer) => peer.name);
+          const isLeadAssignment = leadMember !== null && speaker.agentId === leadMember.agentId;
+          if (isLeadAssignment) {
+            leadAssignedAgentIds = new Set(mentionedPeers.members.map((peer) => peer.agentId));
+          }
           yield* appendRoomEvent({
             roomId: input.roomId,
-            kind: "handoff",
+            kind: isLeadAssignment ? "assignment" : "handoff",
             agentId: speaker.agentId,
             agentName: speaker.name,
             agentSlug: speaker.slug,
             agentColor: speaker.color,
             roundIndex,
             discussionId: input.discussionId,
-            content: `${speaker.slug} asked ${askedSlugs.join(", ")}`,
+            content: isLeadAssignment
+              ? `${speaker.slug} assigned ${askedSlugs.join(", ")}`
+              : `${speaker.slug} asked ${askedSlugs.join(", ")}`,
             metadata: { askedSlugs, askedNames },
           });
+
+          if (peerHopCount >= MAX_PEER_HOPS) {
+            yield* appendRoomEvent({
+              roomId: input.roomId,
+              kind: "bounded",
+              roundIndex,
+              discussionId: input.discussionId,
+              content: `Paused after reaching the peer handoff hop limit (${MAX_PEER_HOPS}). Click Continue to keep going.`,
+              metadata: { reason: "max_hops" },
+            });
+            const now = DateTime.formatIso(yield* DateTime.now);
+            yield* sql`
+              UPDATE workshop_group_rooms
+              SET status = 'bounded', active_agent_id = NULL, active_round = ${roundIndex}, updated_at = ${now}
+              WHERE id = ${input.roomId}
+            `;
+            finishedCleanly = true;
+            stoppedEarly = true;
+            break;
+          }
         }
 
         if (totalDiscussionMessages >= input.maxMessages) {
@@ -1240,8 +1388,39 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const getRoom = Effect.fn("WorkshopGroupRoomsService.getRoom")(function* (
+    projectId: ProjectId,
+    roomId: string,
+  ) {
+    return yield* loadRoomOrFail(projectId, roomId);
+  }, mapError);
+
+  const appendWorkflowUpdate = Effect.fn("WorkshopGroupRoomsService.appendWorkflowUpdate")(
+    function* (input: {
+      readonly roomId: string;
+      readonly content: string;
+      readonly relatedThreadId?: ThreadId | null;
+      readonly reason?: string | null;
+    }) {
+      yield* appendRoomEvent({
+        roomId: input.roomId,
+        kind: "workflow_update",
+        content: input.content,
+        metadata: {
+          ...(input.relatedThreadId !== undefined
+            ? { relatedThreadId: input.relatedThreadId }
+            : {}),
+          ...(input.reason !== undefined ? { reason: input.reason } : {}),
+        },
+      });
+    },
+    mapError,
+  );
+
   return WorkshopGroupRoomsService.of({
     listRooms,
+    getRoom,
+    appendWorkflowUpdate,
     createRoom,
     updateMembers,
     updateSettings,

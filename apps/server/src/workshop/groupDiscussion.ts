@@ -1,9 +1,12 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous SHA-256 hashing inside pure discussion prompt/dedup helpers.
+import * as NodeCrypto from "node:crypto";
 import type { WorkshopGroupRoomEvent, WorkshopGroupRoomMember } from "@t3tools/contracts";
 
 export const MIN_GROUP_ROOM_MEMBERS = 2;
 export const MAX_GROUP_ROOM_MEMBERS = 6;
 export const MAX_DISCUSSION_ROUNDS = 3;
 export const MAX_DISCUSSION_MESSAGES = 10;
+export const MAX_PEER_HOPS = 6;
 export const MAX_DELTA_LINES = 24;
 export const MAX_DELTA_CHARS = 24_000;
 export const MAX_LINE_CHARS = 3_000;
@@ -239,17 +242,22 @@ export function buildGroupDeltaLines(input: {
   return { lines, seenThroughSeq };
 }
 
-export function buildGroupTurnPrompt(input: {
+export function normalizeAskBodyHash(text: string): string {
+  const normalized = text.toLowerCase().replaceAll(/\s+/gu, " ").trim();
+  return NodeCrypto.createHash("sha256").update(normalized).digest("hex");
+}
+
+export function computeBootstrapFingerprint(bootstrap: string): string {
+  return NodeCrypto.createHash("sha256").update(bootstrap).digest("hex").slice(0, 16);
+}
+
+export function buildGroupSessionBootstrap(input: {
   readonly roomName: string;
   readonly purpose: string;
   readonly notes: string;
   readonly viewer: WorkshopGroupRoomMember;
   readonly members: readonly WorkshopGroupRoomMember[];
-  readonly deltaLines: readonly string[];
   readonly agentPreamble: string;
-  readonly replyRequired: boolean;
-  readonly assignedByLead?: WorkshopGroupRoomMember | null;
-  readonly isNudgeRetry?: boolean;
 }): string {
   const peers = input.members.filter((member) => member.agentId !== input.viewer.agentId);
   const peerList = peers.map((peer) => {
@@ -260,7 +268,7 @@ export function buildGroupTurnPrompt(input: {
   const sections: string[] = [
     input.agentPreamble.trim(),
     "",
-    `[Group chat: "${input.roomName}"] You are &${input.viewer.slug} (${input.viewer.name}), participating in a shared group chat with the user and your teammates.`,
+    `[Group chat: "${input.roomName}"] You are &${input.viewer.slug} (${input.viewer.name}), participating in a shared read-only group chat with the user and your teammates.`,
   ];
 
   if (peerList.length > 0) {
@@ -272,12 +280,22 @@ export function buildGroupTurnPrompt(input: {
   if (input.notes.trim()) {
     sections.push("", "Shared room notes:", input.notes.trim());
   }
+  return sections.join("\n");
+}
 
-  sections.push(
-    "",
+export function buildGroupTurnDelta(input: {
+  readonly viewer: WorkshopGroupRoomMember;
+  readonly members: readonly WorkshopGroupRoomMember[];
+  readonly deltaLines: readonly string[];
+  readonly replyRequired: boolean;
+  readonly assignedByLead?: WorkshopGroupRoomMember | null;
+  readonly isNudgeRetry?: boolean;
+}): string {
+  const peers = input.members.filter((member) => member.agentId !== input.viewer.agentId);
+  const sections: string[] = [
     "New messages in this group chat since your last turn (oldest first):",
     ...input.deltaLines.map((line) => `  ${line}`),
-  );
+  ];
 
   const participationRules = input.replyRequired
     ? [
@@ -298,7 +316,8 @@ export function buildGroupTurnPrompt(input: {
     "- Mention a teammate using &slug (e.g. " +
       (peers[0] ? `&${peers[0].slug}` : "&teammate") +
       ") to address them and pull them into the next round; do not repeat points already made.",
-    "- Your reply is posted verbatim to the group chat: no meta-commentary, no prefix like your own name, and do not modify workspace files unless explicitly instructed.",
+    "- This group chat is read-only: inspect files within the project only when needed, never modify workspace files or run shell commands.",
+    "- Your reply is posted verbatim to the group chat: no meta-commentary and no prefix like your own name.",
   );
 
   if (input.isNudgeRetry) {
@@ -306,6 +325,37 @@ export function buildGroupTurnPrompt(input: {
   }
 
   return sections.join("\n");
+}
+
+export function buildGroupTurnPrompt(input: {
+  readonly roomName: string;
+  readonly purpose: string;
+  readonly notes: string;
+  readonly viewer: WorkshopGroupRoomMember;
+  readonly members: readonly WorkshopGroupRoomMember[];
+  readonly deltaLines: readonly string[];
+  readonly agentPreamble: string;
+  readonly replyRequired: boolean;
+  readonly assignedByLead?: WorkshopGroupRoomMember | null;
+  readonly isNudgeRetry?: boolean;
+}): string {
+  const bootstrap = buildGroupSessionBootstrap({
+    roomName: input.roomName,
+    purpose: input.purpose,
+    notes: input.notes,
+    viewer: input.viewer,
+    members: input.members,
+    agentPreamble: input.agentPreamble,
+  });
+  const delta = buildGroupTurnDelta({
+    viewer: input.viewer,
+    members: input.members,
+    deltaLines: input.deltaLines,
+    replyRequired: input.replyRequired,
+    ...(input.assignedByLead !== undefined ? { assignedByLead: input.assignedByLead } : {}),
+    ...(input.isNudgeRetry !== undefined ? { isNudgeRetry: input.isNudgeRetry } : {}),
+  });
+  return `${bootstrap}\n\n${delta}`;
 }
 
 export function defaultGroupRoomName(members: readonly { readonly name: string }[]): string {

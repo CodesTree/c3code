@@ -10,6 +10,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  type TurnTokenUsage,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
@@ -45,12 +46,19 @@ export interface WorkshopGroupTurnInput {
   readonly agentName: string;
   readonly cwd: string;
   readonly modelSelection: ModelSelection;
+  /** Full prompt sent on cold turns (bootstrap + recent room history + delta). */
   readonly prompt: string;
+  /** Compact delta-only prompt sent on warm turns when `bootstrapFingerprint` matches. */
+  readonly warmPrompt?: string;
+  /** Fingerprint of agent preamble + room metadata; mismatch triggers a clean re-bootstrap. */
+  readonly bootstrapFingerprint?: string;
 }
 
 export interface WorkshopGroupTurnOutput {
   readonly text: string;
   readonly interrupted: boolean;
+  readonly model?: string;
+  readonly turnTokenUsage?: TurnTokenUsage | null;
 }
 
 export class WorkshopGroupTurnRunner extends Context.Service<
@@ -69,6 +77,8 @@ interface ActiveTurnCollector {
   readonly runOrdinal: number;
   readonly providerThreadId: OrchestrationV2ProviderThread["id"];
   providerTurnId: ProviderTurnId | undefined;
+  executedModel: string | undefined;
+  turnTokenUsage: TurnTokenUsage | null;
   readonly assistantMessages: Map<string, string>;
   readonly terminal: Deferred.Deferred<
     {
@@ -94,8 +104,30 @@ interface WarmMemberSession {
   providerThread: OrchestrationV2ProviderThread;
   runOrdinal: number;
   hasCompletedTurns: boolean;
+  bootstrapFingerprint: string | null;
   activeTurn: ActiveTurnCollector | null;
   broken: boolean;
+}
+
+function makeReadOnlyGroupRuntimePolicy(
+  cwd: string,
+): ProviderAdapter.ProviderAdapterV2RuntimePolicy {
+  // approvalPolicy: "never" + sandboxPolicy: readOnly makes ACP/Antigravity clientPolicy auto-deny
+  // execute/edit/delete/move/fetch at the adapter boundary instead of short-circuiting to "ask".
+  return {
+    runtimeMode: "approval-required",
+    approvalPolicy: "never",
+    interactionMode: "default",
+    cwd,
+    sandboxPolicy: {
+      type: "readOnly",
+      access: {
+        type: "restricted",
+        includePlatformDefaults: true,
+        readableRoots: [cwd],
+      },
+    },
+  };
 }
 
 function modelSelectionKey(selection: ModelSelection): string {
@@ -166,11 +198,7 @@ const make = Effect.gen(function* () {
     const providerSessionId = ProviderSessionId.make(
       `workshop-group-session:${input.roomId}:${input.agentId}:${shortId}`,
     );
-    const runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
-      runtimeMode: "approval-required",
-      interactionMode: "default",
-      cwd: input.cwd,
-    };
+    const runtimePolicy = makeReadOnlyGroupRuntimePolicy(input.cwd);
 
     const opened = yield* Effect.gen(function* () {
       const runtime = yield* adapter.openSession({
@@ -245,6 +273,7 @@ const make = Effect.gen(function* () {
       providerThread: opened.providerThread,
       runOrdinal: 0,
       hasCompletedTurns: false,
+      bootstrapFingerprint: null,
       activeTurn: null,
       broken: false,
     };
@@ -268,6 +297,12 @@ const make = Effect.gen(function* () {
         event.providerTurn.runAttemptId === active.attemptId
       ) {
         active.providerTurnId = event.providerTurn.id;
+        if (event.providerTurn.model) {
+          active.executedModel = event.providerTurn.model;
+        }
+        if (event.providerTurn.turnTokenUsage) {
+          active.turnTokenUsage = event.providerTurn.turnTokenUsage;
+        }
         return;
       }
 
@@ -427,16 +462,20 @@ const make = Effect.gen(function* () {
           runOrdinal,
           providerThreadId: warm.providerThread.id,
           providerTurnId: undefined,
+          executedModel: undefined,
+          turnTokenUsage: null,
           assistantMessages: new Map(),
           terminal,
         };
         warm.activeTurn = collector;
 
-        const runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
-          runtimeMode: "approval-required",
-          interactionMode: "default",
-          cwd: input.cwd,
-        };
+        const runtimePolicy = makeReadOnlyGroupRuntimePolicy(input.cwd);
+        const fingerprintMatches =
+          input.bootstrapFingerprint === undefined ||
+          warm.bootstrapFingerprint === input.bootstrapFingerprint;
+        const useWarmPrompt =
+          warm.hasCompletedTurns && fingerprintMatches && input.warmPrompt !== undefined;
+        const promptToSend = useWarmPrompt ? input.warmPrompt : input.prompt;
 
         const cleanupActive = Effect.sync(() => {
           if (warm.activeTurn === collector) {
@@ -471,7 +510,7 @@ const make = Effect.gen(function* () {
               providerThread: warm.providerThread,
               message: {
                 messageId,
-                text: input.prompt,
+                text: promptToSend,
                 attachments: [],
                 createdBy: "user",
                 creationSource: "server",
@@ -507,6 +546,11 @@ const make = Effect.gen(function* () {
         );
 
         const text = collectAssistantReply(collector.assistantMessages);
+        const resolvedModel =
+          collector.executedModel ??
+          collector.turnTokenUsage?.models?.[0] ??
+          input.modelSelection.model;
+        const turnTokenUsage = collector.turnTokenUsage;
         if (result.threadDisposition === "broken") {
           yield* closeWarmSession(warm);
         }
@@ -518,11 +562,24 @@ const make = Effect.gen(function* () {
           });
         }
         if (result.status === "cancelled" || result.status === "interrupted") {
-          return { text, interrupted: true } satisfies WorkshopGroupTurnOutput;
+          return {
+            text,
+            interrupted: true,
+            model: resolvedModel,
+            turnTokenUsage,
+          } satisfies WorkshopGroupTurnOutput;
         }
 
         warm.hasCompletedTurns = true;
-        return { text, interrupted: false } satisfies WorkshopGroupTurnOutput;
+        if (input.bootstrapFingerprint !== undefined) {
+          warm.bootstrapFingerprint = input.bootstrapFingerprint;
+        }
+        return {
+          text,
+          interrupted: false,
+          model: resolvedModel,
+          turnTokenUsage,
+        } satisfies WorkshopGroupTurnOutput;
       }),
     );
   });
