@@ -306,6 +306,43 @@ export function AgentImportDialog({
                 </Button>
               </div>
 
+              {(preview.securityFindings?.length ?? 0) > 0 && (
+                <div className="flex flex-col gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2 font-medium text-destructive-foreground">
+                    <span className="flex items-center gap-1.5">
+                      <AlertTriangleIcon className="size-3.5" />
+                      <span>{gt`Security scan findings`}</span>
+                    </span>
+                    <Badge size="sm" variant="error">
+                      {preview.securityFindings?.length ?? 0}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    {preview.securityFindings?.map((finding) => (
+                      <div
+                        key={`${finding.severity}:${finding.file}:${finding.message}`}
+                        className="flex flex-wrap items-center gap-1.5 text-2xs"
+                      >
+                        <Badge
+                          size="sm"
+                          variant={
+                            finding.severity === "high"
+                              ? "error"
+                              : finding.severity === "medium"
+                                ? "warning"
+                                : "secondary"
+                          }
+                        >
+                          {finding.severity}
+                        </Badge>
+                        <span className="font-mono text-muted-foreground">{finding.file}</span>
+                        <span>{finding.message}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {preview.warnings.length > 0 && (
                 <div className="flex flex-col gap-1 rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs">
                   <div className="flex items-center gap-1.5 font-medium text-warning-foreground">

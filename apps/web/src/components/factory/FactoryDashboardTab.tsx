@@ -6,15 +6,24 @@ import type {
   WorkshopFactoryV2Action,
   WorkshopFactoryV2State,
   WorkshopPauseGateKind,
+  WorkshopWorkflowStatus,
+  WorkshopWorkflowStepStatus,
+  WorkshopWorkflowTemplateKey,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
+  ArchiveIcon,
   CheckIcon,
   ExternalLinkIcon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
+  LightbulbIcon,
+  PlayIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   ShieldAlertIcon,
+  SquareIcon,
+  WorkflowIcon,
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -22,6 +31,28 @@ import { useState } from "react";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
+
+function workflowStatusVariant(
+  status: WorkshopWorkflowStatus | WorkshopWorkflowStepStatus,
+): "info" | "success" | "error" | "warning" | "secondary" {
+  switch (status) {
+    case "running":
+      return "info";
+    case "completed":
+      return "success";
+    case "failed":
+      return "error";
+    case "paused":
+    case "interrupted":
+      return "warning";
+    case "cancelled":
+    case "pending":
+    case "skipped":
+      return "secondary";
+  }
+}
 
 function sessionStatusVariant(
   status: WorkshopAgentSessionStatus,
@@ -61,6 +92,12 @@ export function FactoryDashboardTab({
   );
   const [capDraft, setCapDraft] = useState(String(state.settings.maxSpendUsd));
   const [turnsDraft, setTurnsDraft] = useState(String(state.settings.maxAgentTurns));
+  const [verifyCommandDraft, setVerifyCommandDraft] = useState(state.settings.verifyCommand ?? "");
+  const [workflowTemplate, setWorkflowTemplate] =
+    useState<WorkshopWorkflowTemplateKey>("feature-delivery");
+  const [workflowGoal, setWorkflowGoal] = useState("");
+  const [workflowSimplifier, setWorkflowSimplifier] = useState(true);
+  const [workflowDistill, setWorkflowDistill] = useState(true);
   const [commitDrafts, setCommitDrafts] = useState<Record<string, string>>({});
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
 
@@ -69,6 +106,7 @@ export function FactoryDashboardTab({
     setSettingsSyncKey(nextSettingsSyncKey);
     setCapDraft(String(state.settings.maxSpendUsd));
     setTurnsDraft(String(state.settings.maxAgentTurns));
+    setVerifyCommandDraft(state.settings.verifyCommand ?? "");
   }
 
   const sessionKindLabels: Record<WorkshopAgentSessionKind, string> = {
@@ -99,14 +137,41 @@ export function FactoryDashboardTab({
   const openGates = state.inbox.filter(
     (item) => item.kind === "pause_gate" && item.status === "open",
   );
+  const openLearningProposals = state.inbox.filter(
+    (item) => item.kind === "learning_proposal" && item.status === "open",
+  );
   const updates = state.inbox.filter(
-    (item) => item.kind !== "pause_gate" || item.status !== "open",
+    (item) =>
+      (item.kind !== "pause_gate" && item.kind !== "learning_proposal") || item.status !== "open",
   );
   const totalSpendUsd = state.spend.measuredCostUsd + state.spend.estimatedCostUsd;
+
+  const workflowTemplateLabels: Record<WorkshopWorkflowTemplateKey, string> = {
+    "feature-delivery": gt`Feature delivery`,
+    "bugfix-triage": gt`Bugfix triage`,
+    "scheduled-audit": gt`Scheduled audit (read-only)`,
+  };
+
+  async function handleStartWorkflow() {
+    const trimmed = workflowGoal.trim();
+    if (!trimmed) return;
+    const ok = await onFactoryAction({
+      type: "startWorkflow",
+      projectId,
+      templateKey: workflowTemplate,
+      goal: trimmed,
+      enableSimplifierReview: workflowSimplifier,
+      enableDistill: workflowDistill,
+    });
+    if (ok) {
+      setWorkflowGoal("");
+    }
+  }
 
   async function handleSaveLimits() {
     const parsedSpend = Number.parseFloat(capDraft);
     const parsedTurns = Number.parseInt(turnsDraft, 10);
+    const trimmedVerify = verifyCommandDraft.trim();
     await onFactoryAction({
       type: "updateSettings",
       projectId,
@@ -114,6 +179,7 @@ export function FactoryDashboardTab({
       ...(Number.isFinite(parsedTurns) && parsedTurns >= 1 && parsedTurns <= 100
         ? { maxAgentTurns: parsedTurns }
         : {}),
+      verifyCommand: trimmedVerify.length > 0 ? trimmedVerify : null,
     });
   }
 
@@ -202,6 +268,18 @@ export function FactoryDashboardTab({
               />
             </div>
           </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="factory-verify-cmd" className="text-2xs text-muted-foreground">
+              {gt`Project verify command (user-configured)`}
+            </label>
+            <Input
+              id="factory-verify-cmd"
+              size="sm"
+              placeholder={gt`e.g. vp test run && vp run check`}
+              value={verifyCommandDraft}
+              onChange={(event) => setVerifyCommandDraft(event.target.value)}
+            />
+          </div>
           <div className="flex justify-end">
             <Button
               size="xs"
@@ -234,6 +312,178 @@ export function FactoryDashboardTab({
           </div>
         </div>
       </div>
+
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <WorkflowIcon className="size-3.5" />
+            <span>{gt`Workflows`}</span>
+          </h2>
+          <Badge size="sm" variant="secondary">
+            {state.workflows.length}
+          </Badge>
+        </div>
+
+        <div className="flex flex-col gap-2 rounded-lg border bg-card/40 p-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-56">
+              <Select
+                value={workflowTemplate}
+                onValueChange={(value) => {
+                  if (
+                    value === "feature-delivery" ||
+                    value === "bugfix-triage" ||
+                    value === "scheduled-audit"
+                  ) {
+                    setWorkflowTemplate(value);
+                  }
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={gt`Workflow template`}>
+                  <SelectValue>{workflowTemplateLabels[workflowTemplate]}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="feature-delivery">
+                    {workflowTemplateLabels["feature-delivery"]}
+                  </SelectItem>
+                  <SelectItem value="bugfix-triage">
+                    {workflowTemplateLabels["bugfix-triage"]}
+                  </SelectItem>
+                  <SelectItem value="scheduled-audit">
+                    {workflowTemplateLabels["scheduled-audit"]}
+                  </SelectItem>
+                </SelectPopup>
+              </Select>
+            </div>
+            <div className="min-w-60 flex-1">
+              <Input
+                size="sm"
+                placeholder={gt`Describe the goal for this workflow pipeline...`}
+                value={workflowGoal}
+                onChange={(event) => setWorkflowGoal(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void handleStartWorkflow();
+                  }
+                }}
+              />
+            </div>
+            <Button
+              size="xs"
+              disabled={busy || !workflowGoal.trim()}
+              onClick={() => void handleStartWorkflow()}
+            >
+              <PlayIcon />
+              {gt`Run workflow`}
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-2xs text-muted-foreground">
+            {workflowTemplate !== "scheduled-audit" && (
+              <label className="inline-flex items-center gap-1.5">
+                <Switch
+                  size="sm"
+                  checked={workflowSimplifier}
+                  onCheckedChange={setWorkflowSimplifier}
+                />
+                <span>{gt`Code Simplifier review`}</span>
+              </label>
+            )}
+            <label className="inline-flex items-center gap-1.5">
+              <Switch size="sm" checked={workflowDistill} onCheckedChange={setWorkflowDistill} />
+              <span>{gt`Stage learning proposal on completion`}</span>
+            </label>
+          </div>
+        </div>
+
+        {state.workflows.length > 0 && (
+          <div className="flex flex-col gap-2">
+            {state.workflows.map((wf) => (
+              <div
+                key={wf.id}
+                className="flex flex-col gap-2 rounded-lg border bg-card/40 p-3 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium">{wf.title}</span>
+                    <Badge size="sm" variant="outline">
+                      {workflowTemplateLabels[wf.templateKey]}
+                    </Badge>
+                    <Badge size="sm" variant={workflowStatusVariant(wf.status)}>
+                      {wf.status}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {wf.status === "running" && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void onFactoryAction({
+                            type: "cancelWorkflow",
+                            projectId,
+                            workflowRunId: wf.id,
+                          })
+                        }
+                      >
+                        <SquareIcon />
+                        {gt`Cancel`}
+                      </Button>
+                    )}
+                    {(wf.status === "interrupted" || wf.status === "paused") && (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void onFactoryAction({
+                            type: "resumeWorkflow",
+                            projectId,
+                            workflowRunId: wf.id,
+                          })
+                        }
+                      >
+                        <RotateCcwIcon />
+                        {gt`Resume`}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                <p className="text-2xs text-muted-foreground">{wf.goal}</p>
+                {wf.steps.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {wf.steps.map((step) => (
+                      <div
+                        key={step.id}
+                        className="flex items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-2xs"
+                      >
+                        <span className="font-medium">{step.stepKey}</span>
+                        <Badge size="sm" variant={workflowStatusVariant(step.status)}>
+                          {step.status}
+                        </Badge>
+                        {step.branch && (
+                          <span className="font-mono text-muted-foreground">{step.branch}</span>
+                        )}
+                        {step.threadId && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => onInspectThread(step.threadId!)}
+                          >
+                            {gt`Inspect`}
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
@@ -314,7 +564,91 @@ export function FactoryDashboardTab({
           </div>
         ))}
 
-        {updates.length === 0 && openGates.length === 0 ? (
+        {openLearningProposals.map((item) => {
+          const proposal = item.learningProposal;
+          const findings = proposal?.securityFindings ?? [];
+          return (
+            <div
+              key={item.id}
+              className="flex flex-col gap-2 rounded-lg border border-primary/35 bg-primary/5 p-3 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                  <LightbulbIcon className="size-3.5 text-primary" />
+                  <span>{item.title}</span>
+                  {proposal && (
+                    <Badge size="sm" variant="info">
+                      {proposal.target === "skill"
+                        ? gt`SKILL.md`
+                        : proposal.target === "user"
+                          ? gt`USER.md`
+                          : gt`MEMORY.md`}
+                    </Badge>
+                  )}
+                </div>
+                <Badge size="sm" variant="secondary">
+                  {gt`Learning proposal`}
+                </Badge>
+              </div>
+              <p className="whitespace-pre-wrap text-muted-foreground">
+                {proposal?.content ?? item.body}
+              </p>
+              {findings.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1 text-2xs">
+                  {findings.map((finding) => (
+                    <Badge
+                      key={`${finding.severity}:${finding.file}:${finding.message}`}
+                      size="sm"
+                      variant={finding.severity === "high" ? "error" : "warning"}
+                    >
+                      {`${finding.severity}: ${finding.message}`}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {item.threadId && (
+                  <Button size="xs" variant="ghost" onClick={() => onInspectThread(item.threadId!)}>
+                    {gt`Inspect`}
+                  </Button>
+                )}
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    void onFactoryAction({
+                      type: "resolveInboxItem",
+                      projectId,
+                      itemId: item.id,
+                      decision: "dismissed",
+                    })
+                  }
+                >
+                  <XIcon />
+                  {gt`Dismiss`}
+                </Button>
+                <Button
+                  size="xs"
+                  disabled={busy}
+                  onClick={() =>
+                    void onFactoryAction({
+                      type: "resolveInboxItem",
+                      projectId,
+                      itemId: item.id,
+                      decision: "approved",
+                    })
+                  }
+                >
+                  <CheckIcon />
+                  {gt`Apply`}
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+
+        {updates.length === 0 && openGates.length === 0 && openLearningProposals.length === 0 ? (
           <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
             {gt`No distilled updates yet. Start a goal in Group Chat to see Foreman takeaways and sub-agent outputs here.`}
           </div>
@@ -455,6 +789,21 @@ export function FactoryDashboardTab({
                     >
                       <GitCommitHorizontalIcon />
                       {gt`Commit locally`}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() =>
+                        void onFactoryAction({
+                          type: "archiveWorktree",
+                          projectId,
+                          sessionId: session.id,
+                        })
+                      }
+                    >
+                      <ArchiveIcon />
+                      {gt`Archive`}
                     </Button>
                   </div>
                 )}

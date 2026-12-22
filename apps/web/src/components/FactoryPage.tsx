@@ -9,7 +9,6 @@ import type {
   WorkshopFactoryV2State,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import * as Cause from "effect/Cause";
 import { useGT } from "gt-react";
 import { ArrowUpRightIcon, NetworkIcon, XIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -24,6 +23,11 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { FactoryAgentsTab } from "./factory/FactoryAgentsTab";
 import { FactoryDashboardTab } from "./factory/FactoryDashboardTab";
 import { FactoryGroupChatTab } from "./factory/FactoryGroupChatTab";
+import {
+  extractWorkshopFailureReason,
+  hasActiveFactoryExecution,
+  reconcileAgentMutationIntoState,
+} from "./factory/workshopStore";
 import { graphKey } from "./sessionGraph";
 import { Button } from "./ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
@@ -120,22 +124,11 @@ export default function FactoryPage() {
         return gt`Wait for the active group discussion to finish or stop it first.`;
       case "invalidRoomMembers":
         return gt`A group chat must include between 2 and 6 active agents.`;
+      case "invalidState":
+        return gt`That workflow or room is not in a valid state for this action.`;
       default:
         return gt`Factory operation failed (${{ reason }}).`;
     }
-  }
-
-  function extractFailureReason(cause: Cause.Cause<unknown>): string {
-    const squashed = Cause.squash(cause);
-    if (
-      squashed &&
-      typeof squashed === "object" &&
-      "reason" in squashed &&
-      typeof squashed.reason === "string"
-    ) {
-      return squashed.reason;
-    }
-    return "unavailable";
   }
 
   async function fetchProjectState(environmentId: EnvironmentId, projectId: ProjectId) {
@@ -146,7 +139,7 @@ export default function FactoryPage() {
     if (result._tag === "Success") {
       return { ok: true as const, state: result.value.state };
     }
-    const reason = extractFailureReason(result.cause);
+    const reason = extractWorkshopFailureReason(result.cause);
     return {
       ok: false as const,
       reason,
@@ -178,23 +171,23 @@ export default function FactoryPage() {
       : Promise.resolve(null),
   );
 
-  const hasRunningRoom = state?.rooms.some((room) => room.status === "running") ?? false;
+  const hasActiveRun = hasActiveFactoryExecution(state);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll host state while a Hermes group chat discussion is actively running so replies appear live.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll host state only while a group chat discussion or workflow pipeline is actively running so replies and step updates appear live.
   useEffect(() => {
-    if (!projectReloadKey || !hasRunningRoom) return;
+    if (!projectReloadKey || !hasActiveRun) return;
     let active = true;
     const timer = window.setInterval(() => {
       void loadActiveProject().then((next) => {
         if (!active || !next || !next.ok) return;
         setState(next.state);
       });
-    }, 1200);
+    }, 1500);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [projectReloadKey, hasRunningRoom]);
+  }, [projectReloadKey, hasActiveRun]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetch the active project's Factory V2 state from the host server when switching projects.
   useEffect(() => {
@@ -227,7 +220,7 @@ export default function FactoryPage() {
       setState(result.value.state);
       return true;
     }
-    const reason = extractFailureReason(result.cause);
+    const reason = extractWorkshopFailureReason(result.cause);
     setErrorBanner({ reason, message: errorLabel(reason) });
     // Keep the action's error visible while refreshing state so it does not flash and disappear.
     await refreshProjectState(activeProject.environmentId, activeProject.projectId, {
@@ -246,7 +239,14 @@ export default function FactoryPage() {
     });
     setBusy(false);
     if (result._tag === "Success") {
-      if (action.type !== "previewImport" && action.type !== "exportAgent") {
+      const reconciled = reconcileAgentMutationIntoState(state, action, {
+        agents: result.value.agents,
+        agent: result.value.agent,
+      });
+      if (reconciled.state !== state) {
+        setState(reconciled.state);
+      }
+      if (reconciled.needsFullRefresh) {
         await refreshProjectState(activeProject.environmentId, activeProject.projectId);
       }
       return {
@@ -258,7 +258,7 @@ export default function FactoryPage() {
         exportedBundle: result.value.exportedBundle,
       };
     }
-    const reason = extractFailureReason(result.cause);
+    const reason = extractWorkshopFailureReason(result.cause);
     setErrorBanner({ reason, message: errorLabel(reason) });
     return null;
   }
@@ -273,7 +273,10 @@ export default function FactoryPage() {
   }
 
   const openGateCount =
-    state?.inbox.filter((item) => item.kind === "pause_gate" && item.status === "open").length ?? 0;
+    state?.inbox.filter(
+      (item) =>
+        (item.kind === "pause_gate" || item.kind === "learning_proposal") && item.status === "open",
+    ).length ?? 0;
 
   const inspectRef =
     activeProject && inspectThreadId
@@ -428,6 +431,7 @@ export default function FactoryPage() {
                   busy={busy || !allowed}
                   onFactoryAction={handleFactoryAction}
                   onAgentAction={handleAgentAction}
+                  onInspectThread={setInspectThreadId}
                 />
               ) : (
                 <FactoryAgentsTab

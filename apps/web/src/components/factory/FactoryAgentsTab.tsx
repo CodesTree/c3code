@@ -22,11 +22,11 @@ import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
-  ClockIcon,
   CopyIcon,
   DownloadIcon,
   LockIcon,
   MessageSquareIcon,
+  MessageSquarePlusIcon,
   MoreHorizontalIcon,
   PlusIcon,
   Trash2Icon,
@@ -46,6 +46,9 @@ import { AGENT_COLORS, AGENT_COLOR_DOT_CLASS } from "./agentColors";
 import { AgentCard } from "./AgentCard";
 import { AgentImportDialog } from "./AgentImportDialog";
 import { AgentModelPicker } from "./AgentModelPicker";
+import { AgentRoleTemplatesBar } from "./AgentRoleTemplatesBar";
+import { AgentRoutinesSection } from "./AgentRoutinesSection";
+import { resolveEffectiveProjectMcpNames } from "./workshopStore";
 
 export interface AgentActionOutcome {
   readonly agent: WorkshopAgentProfile | null;
@@ -89,7 +92,7 @@ export function FactoryAgentsTab({
   const navigate = useNavigate();
 
   const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const configuredMcpNames = Object.keys(serverSettings?.mcpServers ?? {}).toSorted();
+  const configuredMcpNames = resolveEffectiveProjectMcpNames(serverSettings, projectId);
   const scheduledTasksResult = useAtomValue(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
@@ -281,12 +284,16 @@ export function FactoryAgentsTab({
     }
   }
 
-  async function handleOpenDirectChat(agentId: string, startNew = false) {
+  async function handleOpenDirectChat(
+    agentId: string,
+    options?: { readonly startNew?: boolean; readonly setupViaChat?: boolean },
+  ) {
     const result = await onAgentAction({
       type: "openDirectChat",
       agentId,
       projectId,
-      startNew,
+      ...(options?.startNew ? { startNew: true } : {}),
+      ...(options?.setupViaChat ? { setupViaChat: true } : {}),
     });
     const threadId = result?.directThreadId ?? result?.tuningThreadId ?? null;
     if (threadId) {
@@ -364,15 +371,6 @@ export function FactoryAgentsTab({
   ];
   const enabledActionsCount = actionItems.filter((item) => draftActions[item.key]).length;
 
-  const matchingRoutines = activeAgent
-    ? scheduledTasks.filter(
-        (task) =>
-          task.projectId === projectId &&
-          (task.prompt.toLowerCase().includes(`&${activeAgent.slug.toLowerCase()}`) ||
-            task.title.toLowerCase().includes(activeAgent.name.toLowerCase())),
-      )
-    : [];
-
   const totalAgentSpendUsd = activeAgent
     ? activeAgent.usage.measuredCostUsd + activeAgent.usage.estimatedCostUsd
     : 0;
@@ -439,6 +437,15 @@ export function FactoryAgentsTab({
           </div>
         )}
 
+        <AgentRoleTemplatesBar
+          environmentId={environmentId}
+          projectId={projectId}
+          agents={agents}
+          busy={busy}
+          onAgentAction={onAgentAction}
+          onSelectAgent={(id) => setSelectedId(id)}
+        />
+
         <div className="flex-1 space-y-3 overflow-y-auto p-2">
           <div className="flex flex-col gap-1.5">
             <span className="px-1.5 text-2xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -453,7 +460,7 @@ export function FactoryAgentsTab({
                 selected={activeAgent?.id === agent.id}
                 busy={busy}
                 onSelect={() => setSelectedId(agent.id)}
-                onStartDirectChat={() => void handleOpenDirectChat(agent.id, true)}
+                onStartDirectChat={() => void handleOpenDirectChat(agent.id, { startNew: true })}
                 onInspectThread={onInspectThread}
                 onOpenNativeThread={onOpenNativeThread}
               />
@@ -478,7 +485,7 @@ export function FactoryAgentsTab({
                   selected={activeAgent?.id === agent.id}
                   busy={busy}
                   onSelect={() => setSelectedId(agent.id)}
-                  onStartDirectChat={() => void handleOpenDirectChat(agent.id, true)}
+                  onStartDirectChat={() => void handleOpenDirectChat(agent.id, { startNew: true })}
                   onInspectThread={onInspectThread}
                   onOpenNativeThread={onOpenNativeThread}
                 />
@@ -538,8 +545,18 @@ export function FactoryAgentsTab({
 
                 <Button
                   size="sm"
+                  variant="outline"
                   disabled={busy || !activeAgent.providerInstanceId || !activeAgent.model}
-                  onClick={() => void handleOpenDirectChat(activeAgent.id, false)}
+                  onClick={() => void handleOpenDirectChat(activeAgent.id, { setupViaChat: true })}
+                >
+                  <MessageSquarePlusIcon />
+                  {gt`Setup via chat`}
+                </Button>
+
+                <Button
+                  size="sm"
+                  disabled={busy || !activeAgent.providerInstanceId || !activeAgent.model}
+                  onClick={() => void handleOpenDirectChat(activeAgent.id)}
                 >
                   <MessageSquareIcon />
                   {gt`Chat with agent`}
@@ -561,7 +578,7 @@ export function FactoryAgentsTab({
                   <MenuPopup align="end">
                     <MenuItem
                       disabled={!activeAgent.providerInstanceId || !activeAgent.model}
-                      onClick={() => void handleOpenDirectChat(activeAgent.id, true)}
+                      onClick={() => void handleOpenDirectChat(activeAgent.id, { startNew: true })}
                     >
                       <MessageSquareIcon />
                       {gt`New 1-on-1 chat`}
@@ -955,7 +972,7 @@ export function FactoryAgentsTab({
               <div className="flex flex-col gap-2 rounded-md border p-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium">{gt`MCP servers`}</span>
+                    <span className="text-xs font-medium">{gt`T3-managed MCP servers`}</span>
                     <Badge size="sm" variant="secondary">
                       {draftMcpServers === null
                         ? gt`All enabled (${{ count: configuredMcpNames.length }})`
@@ -971,6 +988,9 @@ export function FactoryAgentsTab({
                     <ArrowUpRightIcon />
                   </Button>
                 </div>
+                <p className="text-2xs text-muted-foreground">
+                  {gt`Server-enforced for T3-managed MCP servers and Browser Preview. Provider-native CLI MCP profiles (such as Antigravity ~/.gemini/config/mcp_config.json) are controlled by that provider.`}
+                </p>
                 {configuredMcpNames.length === 0 ? (
                   <p className="text-2xs text-muted-foreground">
                     {gt`No MCP servers configured in C3 Code yet.`}
@@ -1011,44 +1031,13 @@ export function FactoryAgentsTab({
                 {gt`How it works on its own`}
               </h3>
 
-              <div className="flex flex-col gap-2 rounded-md border p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <ClockIcon className="size-3.5 text-muted-foreground" />
-                    <span className="text-xs font-medium">{gt`Routines`}</span>
-                    <Badge size="sm" variant="secondary">
-                      {matchingRoutines.length}
-                    </Badge>
-                  </div>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => void navigate({ to: "/settings/scheduled-tasks" })}
-                  >
-                    {gt`Manage scheduled tasks`}
-                    <ArrowUpRightIcon />
-                  </Button>
-                </div>
-                {matchingRoutines.length === 0 ? (
-                  <p className="text-2xs text-muted-foreground">
-                    {gt`No scheduled routines mention &${{ slug: activeAgent.slug }} yet. Mention &${{ slug: activeAgent.slug }} in any C3 Code scheduled task prompt to run this agent on a schedule.`}
-                  </p>
-                ) : (
-                  <div className="flex flex-col gap-1">
-                    {matchingRoutines.map((task) => (
-                      <div
-                        key={task.id}
-                        className="flex items-center justify-between gap-2 rounded-md border bg-card/40 px-2.5 py-1.5 text-xs"
-                      >
-                        <span className="truncate font-medium">{task.title}</span>
-                        <Badge size="sm" variant={task.enabled ? "success" : "secondary"}>
-                          {task.enabled ? gt`Enabled` : gt`Paused`}
-                        </Badge>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <AgentRoutinesSection
+                environmentId={environmentId}
+                projectId={projectId}
+                agent={activeAgent}
+                scheduledTasks={scheduledTasks}
+                busy={busy}
+              />
 
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="agent-ask-policy" className="text-xs font-medium">

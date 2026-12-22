@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  ThreadId,
   WorkshopAgentColor,
   WorkshopAgentsAction,
   WorkshopFactoryV2Action,
@@ -21,6 +22,7 @@ import {
   SendIcon,
   SquareIcon,
   UsersIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -153,6 +155,7 @@ export function FactoryGroupChatTab({
   busy,
   onFactoryAction,
   onAgentAction,
+  onInspectThread,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
@@ -160,6 +163,7 @@ export function FactoryGroupChatTab({
   readonly busy: boolean;
   readonly onFactoryAction: (action: WorkshopFactoryV2Action) => Promise<boolean>;
   readonly onAgentAction: (action: WorkshopAgentsAction) => Promise<AgentActionOutcome | null>;
+  readonly onInspectThread?: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -417,6 +421,24 @@ export function FactoryGroupChatTab({
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {activeRoom.events.length > 0 && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={busy || isRunning}
+                      onClick={() =>
+                        void onFactoryAction({
+                          type: "startWorkflowFromRoom",
+                          projectId,
+                          roomId: activeRoom.id,
+                          templateKey: "feature-delivery",
+                        })
+                      }
+                    >
+                      <WorkflowIcon />
+                      {gt`Run as workflow`}
+                    </Button>
+                  )}
                   <Button
                     size="xs"
                     variant={showMembersDrawer ? "secondary" : "ghost"}
@@ -535,14 +557,67 @@ export function FactoryGroupChatTab({
                     );
                   }
 
+                  if (ev.kind === "assignment") {
+                    return (
+                      <div
+                        key={ev.id}
+                        className="flex items-center justify-center gap-1.5 rounded-md border border-primary/25 bg-primary/5 px-3 py-1 text-2xs text-foreground"
+                      >
+                        <CornerDownRightIcon className="size-3 shrink-0 text-primary" />
+                        <span>{ev.content}</span>
+                      </div>
+                    );
+                  }
+
+                  if (ev.kind === "workflow_update") {
+                    return (
+                      <div
+                        key={ev.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-info/35 bg-info/5 px-3 py-1.5 text-xs"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <WorkflowIcon className="size-3.5 shrink-0 text-info-foreground" />
+                          <span>{ev.content}</span>
+                        </div>
+                        {ev.relatedThreadId && onInspectThread && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => onInspectThread(ev.relatedThreadId!)}
+                          >
+                            {gt`Inspect thread`}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  }
+
                   if (ev.kind === "settled") {
                     return (
                       <div
                         key={ev.id}
-                        className="flex items-center gap-1.5 pt-1 text-2xs text-muted-foreground"
+                        className="flex flex-wrap items-center justify-between gap-2 pt-1 text-2xs text-muted-foreground"
                       >
-                        <CheckIcon className="size-3.5 shrink-0 text-success-foreground" />
-                        <span>{gt`Settled: nobody had more to say`}</span>
+                        <div className="flex items-center gap-1.5">
+                          <CheckIcon className="size-3.5 shrink-0 text-success-foreground" />
+                          <span>{gt`Settled: nobody had more to say`}</span>
+                        </div>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={busy || isRunning}
+                          onClick={() =>
+                            void onFactoryAction({
+                              type: "startWorkflowFromRoom",
+                              projectId,
+                              roomId: activeRoom.id,
+                              templateKey: "feature-delivery",
+                            })
+                          }
+                        >
+                          <WorkflowIcon />
+                          {gt`Run as workflow`}
+                        </Button>
                       </div>
                     );
                   }
