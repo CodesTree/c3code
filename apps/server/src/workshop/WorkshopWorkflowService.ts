@@ -4,6 +4,8 @@ import {
   MessageId,
   NonNegativeInt,
   ProjectId,
+  ProviderInteractionMode,
+  RuntimeMode,
   ThreadId,
   WorkshopFactoryV2Error,
   WorkshopLearningProposal,
@@ -17,6 +19,7 @@ import {
   type WorkshopWorkflowTemplateKey,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -31,10 +34,16 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import {
+  providerOptionDescriptors,
+  runtimeModeRank,
+  withoutAgentModePicks,
+} from "../mcp/delegatedTaskModes.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as WorkshopAgentCatalog from "./WorkshopAgentCatalog.ts";
 import * as WorkshopAgentsService from "./WorkshopAgentsService.ts";
 import * as WorkshopExecutionPolicy from "./WorkshopExecutionPolicy.ts";
@@ -86,6 +95,9 @@ interface WorkflowConfig {
   readonly enableDistill?: boolean | undefined;
   readonly maxRetries?: number | undefined;
   readonly targetAgentIds?: readonly string[] | undefined;
+  readonly maxRuntimeMode?: RuntimeMode | undefined;
+  readonly interactionMode?: ProviderInteractionMode | undefined;
+  readonly stripAgentModeOptions?: boolean | undefined;
 }
 
 const WorkflowConfigJson = Schema.fromJsonString(
@@ -95,6 +107,9 @@ const WorkflowConfigJson = Schema.fromJsonString(
     enableDistill: Schema.optional(Schema.Boolean),
     maxRetries: Schema.optional(Schema.Number),
     targetAgentIds: Schema.optional(Schema.Array(Schema.String)),
+    maxRuntimeMode: Schema.optional(RuntimeMode),
+    interactionMode: Schema.optional(ProviderInteractionMode),
+    stripAgentModeOptions: Schema.optional(Schema.Boolean),
   }),
 );
 const decodeWorkflowConfig = Schema.decodeUnknownOption(WorkflowConfigJson);
@@ -160,6 +175,9 @@ export interface StartWorkshopWorkflowInput {
   readonly enableSimplifierReview?: boolean | undefined;
   readonly enableDistill?: boolean | undefined;
   readonly maxRetries?: number | undefined;
+  readonly maxRuntimeMode?: RuntimeMode | undefined;
+  readonly interactionMode?: ProviderInteractionMode | undefined;
+  readonly stripAgentModeOptions?: boolean | undefined;
 }
 
 export class WorkshopWorkflowService extends Context.Service<
@@ -227,6 +245,7 @@ const make = Effect.gen(function* () {
   const groupRooms = yield* WorkshopGroupRoomsService.WorkshopGroupRoomsService;
   const checkpointStoreOption = yield* Effect.serviceOption(CheckpointStore.CheckpointStore);
   const processRunnerOption = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+  const providerRegistryOption = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const serviceScope = yield* Scope.Scope;
   const activeFibersRef = yield* Ref.make<Map<string, Fiber.Fiber<void, never>>>(new Map());
 
@@ -494,6 +513,9 @@ const make = Effect.gen(function* () {
     readonly existingBranch?: string | null;
     readonly readOnlyWorkspace?: boolean;
     readonly reuseThreadId?: ThreadId | null;
+    readonly maxRuntimeMode?: RuntimeMode | undefined;
+    readonly interactionMode?: ProviderInteractionMode | undefined;
+    readonly stripAgentModeOptions?: boolean | undefined;
   }) {
     const limitCheck = yield* executionPolicy.checkAgentLimits({
       projectId: input.projectId,
@@ -519,8 +541,8 @@ const make = Effect.gen(function* () {
         .pipe(Effect.orElseSucceed(() => null));
       if (shell && !shell.deletedAt) {
         if (
-          shell.status === "completed" ||
-          (shell.status === "idle" && shell.latestRunCompletedAt)
+          shell.lastError == null &&
+          (shell.status === "completed" || (shell.status === "idle" && shell.latestRunCompletedAt))
         ) {
           return {
             threadId: input.reuseThreadId,
@@ -528,6 +550,15 @@ const make = Effect.gen(function* () {
             branch: shell.branch ?? input.existingBranch ?? null,
             status: "completed" as const,
             error: null as string | null,
+          };
+        }
+        if (shell.lastError != null && shell.activeRunId === null) {
+          return {
+            threadId: input.reuseThreadId,
+            worktreePath: shell.worktreePath ?? input.existingWorktreePath ?? null,
+            branch: shell.branch ?? input.existingBranch ?? null,
+            status: "failed" as const,
+            error: shell.lastError,
           };
         }
         if (shell.activeRunId !== null) {
@@ -564,9 +595,20 @@ const make = Effect.gen(function* () {
     if (Option.isNone(projectOption)) return yield* unavailable;
     const project = projectOption.value;
 
-    const modelSelection = yield* agentsService.resolveAgentModelSelection(input.agent.id);
+    const rawModelSelection = yield* agentsService.resolveAgentModelSelection(input.agent.id);
+    const providers = Option.isSome(providerRegistryOption)
+      ? yield* providerRegistryOption.value.getProviders.pipe(Effect.orElseSucceed(() => []))
+      : [];
+    const provider = providers.find((entry) => entry.instanceId === rawModelSelection.instanceId);
+    const sanitizedOptions = input.stripAgentModeOptions
+      ? withoutAgentModePicks(rawModelSelection.options, providerOptionDescriptors(provider))
+      : rawModelSelection.options;
+    const modelSelection = {
+      ...rawModelSelection,
+      ...(sanitizedOptions === undefined ? {} : { options: sanitizedOptions }),
+    };
     const preamble = yield* agentsService.buildTurnContext(input.agent.id, input.projectId);
-    const runtimeMode = input.readOnlyWorkspace
+    const resolvedMode = input.readOnlyWorkspace
       ? ("approval-required" as const)
       : yield* executionPolicy.resolveRuntimeModeForAgent({
           providerInstanceId: modelSelection.instanceId,
@@ -574,6 +616,12 @@ const make = Effect.gen(function* () {
           starterKey: input.agent.starterKey,
           actions: input.agent.actions,
         });
+    const runtimeMode =
+      input.maxRuntimeMode !== undefined &&
+      runtimeModeRank(resolvedMode) > runtimeModeRank(input.maxRuntimeMode)
+        ? input.maxRuntimeMode
+        : resolvedMode;
+    const interactionMode = input.interactionMode ?? "default";
     const toolOverrides = yield* executionPolicy.buildToolOverridesForAgent({
       projectId: input.projectId,
       enabledMcpServers: input.agent.enabledMcpServers,
@@ -622,7 +670,7 @@ const make = Effect.gen(function* () {
       titleRenamed: true,
       modelSelection,
       runtimeMode,
-      interactionMode: "default",
+      interactionMode,
       ...(toolOverrides !== undefined ? { toolOverrides } : {}),
       workspaceStrategy,
       initialMessage: {
@@ -766,6 +814,15 @@ const make = Effect.gen(function* () {
         decodeWorkflowConfig(runRow.config_json),
         () => ({}),
       );
+      const stepModeLimits = {
+        ...(config.maxRuntimeMode !== undefined ? { maxRuntimeMode: config.maxRuntimeMode } : {}),
+        ...(config.interactionMode !== undefined
+          ? { interactionMode: config.interactionMode }
+          : {}),
+        ...(config.stripAgentModeOptions !== undefined
+          ? { stripAgentModeOptions: config.stripAgentModeOptions }
+          : {}),
+      };
 
       const [settingsRow] = yield* sql<{
         readonly max_retries: number;
@@ -876,6 +933,7 @@ const make = Effect.gen(function* () {
           prompt: `Perform a read-only audit for the following goal and summarize concrete findings and recommended follow-ups:\n\n${runRow.goal}`,
           readOnlyWorkspace: true,
           reuseThreadId: prevInspect?.thread_id ? ThreadId.make(prevInspect.thread_id) : null,
+          ...stepModeLimits,
         });
         yield* updateStepRow({
           stepId: inspectStepId,
@@ -942,6 +1000,7 @@ const make = Effect.gen(function* () {
             prompt: `Break down minimal testable scope, edge cases, and acceptance criteria for:\n\n${runRow.goal}`,
             readOnlyWorkspace: true,
             reuseThreadId: prev?.thread_id ? ThreadId.make(prev.thread_id) : null,
+            ...stepModeLimits,
           });
           yield* updateStepRow({
             stepId,
@@ -990,6 +1049,7 @@ const make = Effect.gen(function* () {
             prompt: `Diagnose the root cause and minimal fix plan for:\n\n${runRow.goal}`,
             readOnlyWorkspace: true,
             reuseThreadId: prev?.thread_id ? ThreadId.make(prev.thread_id) : null,
+            ...stepModeLimits,
           });
           yield* updateStepRow({
             stepId,
@@ -1062,6 +1122,7 @@ const make = Effect.gen(function* () {
               title: runRow.title,
               prompt: runRow.goal,
               reuseThreadId: prev?.thread_id ? ThreadId.make(prev.thread_id) : null,
+              ...stepModeLimits,
             });
 
             if (lastThreadId) {
@@ -1096,14 +1157,26 @@ const make = Effect.gen(function* () {
             // Step 3: Verify (strictly user-configured verify_command; retry via continue on same worker thread!)
             if (verifyCommand && buildRes.worktreePath) {
               yield* setRunStep("verify");
-              const verifyStepId = yield* createStepRow({
-                workflowRunId,
-                stepKey: selectedBuilders.length === 1 ? "verify" : `verify-${builder.slug}`,
-                stepKind: "verify",
-                agentId: builder.id,
-                status: "running",
-                summary: `Running project verify command`,
-              });
+              const verifyStepKey =
+                selectedBuilders.length === 1 ? "verify" : `verify-${builder.slug}`;
+              const prevVerify = existingByKey.get(verifyStepKey);
+              if (prevVerify?.status === "completed") {
+                return {
+                  ok: true as const,
+                  builder,
+                  ...buildRes,
+                };
+              }
+              const verifyStepId =
+                prevVerify?.id ??
+                (yield* createStepRow({
+                  workflowRunId,
+                  stepKey: verifyStepKey,
+                  stepKind: "verify",
+                  agentId: builder.id,
+                  status: "running",
+                  summary: `Running project verify command`,
+                }));
 
               let verifyPassed = false;
               let lastVerifyOutput = "";
@@ -1128,6 +1201,25 @@ const make = Effect.gen(function* () {
                   break;
                 }
                 if (attempt <= maxRetries) {
+                  const retryLimitCheck = yield* executionPolicy.checkAgentLimits({
+                    projectId,
+                    agent: builder,
+                  });
+                  if (!retryLimitCheck.ok) {
+                    yield* insertInboxItem({
+                      projectId,
+                      kind: "pause_gate",
+                      gateKind:
+                        retryLimitCheck.reason === "budgetExceeded" ? "budget_limit" : "loop_limit",
+                      title: retryLimitCheck.title,
+                      body: retryLimitCheck.body,
+                      agentId: builder.id,
+                      threadId: buildRes.threadId,
+                    });
+                    return yield* retryLimitCheck.reason === "budgetExceeded"
+                      ? budgetExceeded
+                      : loopLimitExceeded;
+                  }
                   yield* updateStepRow({
                     stepId: verifyStepId,
                     attempt: attempt + 1,
@@ -1266,6 +1358,7 @@ const make = Effect.gen(function* () {
             existingWorktreePath: deliverable.worktreePath,
             existingBranch: deliverable.branch,
             reuseThreadId: prev?.thread_id ? ThreadId.make(prev.thread_id) : null,
+            ...stepModeLimits,
           });
           yield* insertSessionLink({
             projectId,
@@ -1336,20 +1429,34 @@ const make = Effect.gen(function* () {
     workflowRunId: string,
     projectId: ProjectId,
   ) {
+    // Do NOT overwrite status to 'cancelled' on fiber interruption: graceful server shutdown
+    // interrupts serviceScope fibers and relies on status remaining 'running' so ADR-003
+    // reconcileInterruptedOnStartup can mark them 'interrupted' and stage recovery gates.
+    // Explicit user cancellation sets status = 'cancelled' inside cancelWorkflow.
     const wrapped = executeWorkflowPipeline(workflowRunId, projectId).pipe(
-      Effect.onInterrupt(() =>
-        Effect.gen(function* () {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          yield* sql`
-            UPDATE workshop_workflow_runs
-            SET status = 'cancelled', updated_at = ${now}
-            WHERE id = ${workflowRunId} AND status = 'running'
-          `.pipe(Effect.ignore);
-        }),
-      ),
       Effect.catchCause((cause) =>
         Effect.gen(function* () {
+          if (Cause.hasInterruptsOnly(cause)) return;
+          const squashed = Cause.squash(cause);
+          const isPauseReason =
+            isFactoryError(squashed) &&
+            (squashed.reason === "budgetExceeded" ||
+              squashed.reason === "loopLimitExceeded" ||
+              squashed.reason === "pausedByGate");
           const now = DateTime.formatIso(yield* DateTime.now);
+          if (isPauseReason) {
+            yield* sql`
+              UPDATE workshop_workflow_runs
+              SET status = 'paused', updated_at = ${now}
+              WHERE id = ${workflowRunId} AND status = 'running'
+            `.pipe(Effect.ignore);
+            yield* sql`
+              UPDATE workshop_project_settings
+              SET active_execution_status = 'paused', updated_at = ${now}
+              WHERE project_id = ${projectId}
+            `.pipe(Effect.ignore);
+            return;
+          }
           yield* sql`
             UPDATE workshop_workflow_runs
             SET status = 'failed', updated_at = ${now}
@@ -1449,6 +1556,11 @@ const make = Effect.gen(function* () {
       ...(input.enableDistill !== undefined ? { enableDistill: input.enableDistill } : {}),
       ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
       ...(input.targetAgentIds !== undefined ? { targetAgentIds: [...input.targetAgentIds] } : {}),
+      ...(input.maxRuntimeMode !== undefined ? { maxRuntimeMode: input.maxRuntimeMode } : {}),
+      ...(input.interactionMode !== undefined ? { interactionMode: input.interactionMode } : {}),
+      ...(input.stripAgentModeOptions !== undefined
+        ? { stripAgentModeOptions: input.stripAgentModeOptions }
+        : {}),
     }).pipe(Effect.orElseSucceed(() => "{}"));
 
     yield* sql`
@@ -1539,25 +1651,43 @@ const make = Effect.gen(function* () {
       yield* Fiber.interrupt(activeFiber).pipe(Effect.ignore);
     }
 
-    // Archive any dirty isolated worktrees before cancelling so work is never silently lost.
+    const now = DateTime.formatIso(yield* DateTime.now);
+    // Interrupt running worker threads before snapshotting worktrees so they cannot mutate after archival.
     for (const step of run.steps) {
-      if (step.status === "running" && step.worktreePath) {
-        const ref = yield* archiveWorktree({
-          projectId,
-          cwd: step.worktreePath,
-          label: `${workflowRunId}-${step.stepKey}-cancelled`,
-        });
-        yield* updateStepRow({
-          stepId: step.id,
-          status: "cancelled",
-          checkpointRef: ref,
-          summary: ref ? `Cancelled (dirty worktree archived at ${ref}).` : "Cancelled by user.",
-          completed: true,
-        });
+      if (step.status !== "running") continue;
+      if (step.threadId) {
+        yield* threadManagement
+          .interruptThread({
+            projectId,
+            commandId: CommandId.make(
+              `workshop-wf-cancel:${workflowRunId}:${step.id}:${yield* random.uuidV4()}`,
+            ),
+            threadId: step.threadId,
+            reason: "Workshop workflow cancelled by user.",
+          })
+          .pipe(Effect.ignore);
+        yield* sql`
+          UPDATE workshop_agent_sessions
+          SET status = 'cancelled', updated_at = ${now}
+          WHERE thread_id = ${step.threadId} AND status = 'running'
+        `.pipe(Effect.ignore);
       }
+      const ref = step.worktreePath
+        ? yield* archiveWorktree({
+            projectId,
+            cwd: step.worktreePath,
+            label: `${workflowRunId}-${step.stepKey}-cancelled`,
+          })
+        : null;
+      yield* updateStepRow({
+        stepId: step.id,
+        status: "cancelled",
+        checkpointRef: ref,
+        summary: ref ? `Cancelled (dirty worktree archived at ${ref}).` : "Cancelled by user.",
+        completed: true,
+      });
     }
 
-    const now = DateTime.formatIso(yield* DateTime.now);
     yield* sql`
       UPDATE workshop_workflow_runs
       SET status = 'cancelled', updated_at = ${now}
@@ -1607,6 +1737,10 @@ const make = Effect.gen(function* () {
     readonly content: string;
     readonly threadId?: ThreadId | null | undefined;
   }) {
+    const targetRow = yield* catalog.loadAgentRow(input.agentId);
+    if (targetRow.scope === "project" && targetRow.project_id !== input.projectId) {
+      return yield* invalidState;
+    }
     const securityFindings =
       input.target === "skill"
         ? scanImportSecurity({
@@ -1658,6 +1792,10 @@ const make = Effect.gen(function* () {
       const decoded = decodeLearningProposal(input.payloadJson);
       if (Option.isNone(decoded)) return yield* invalidState;
       const proposal = decoded.value;
+      const targetRow = yield* catalog.loadAgentRow(proposal.agentId);
+      if (targetRow.scope === "project" && targetRow.project_id !== input.projectId) {
+        return yield* invalidState;
+      }
 
       if (proposal.target === "skill") {
         if (!proposal.slug) return yield* invalidState;

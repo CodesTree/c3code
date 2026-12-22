@@ -9,11 +9,16 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
+import {
+  DispatchModeLimit,
+  type DispatchModeRefusal,
+} from "../../../orchestration-v2/DispatchModeLimit.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -23,6 +28,7 @@ import * as WorkshopAgentsService from "../../../workshop/WorkshopAgentsService.
 import * as WorkshopExecutionPolicy from "../../../workshop/WorkshopExecutionPolicy.ts";
 import * as WorkshopFactoryService from "../../../workshop/WorkshopFactoryService.ts";
 import * as WorkshopWorkflowService from "../../../workshop/WorkshopWorkflowService.ts";
+import { scanImportSecurity } from "../../../workshop/agentImportExport.ts";
 import { MAX_PEER_HOPS, normalizeAskBodyHash } from "../../../workshop/groupDiscussion.ts";
 import { slugifyAgentName } from "../../../workshop/starterAgents.ts";
 import {
@@ -34,7 +40,12 @@ import {
 import { assertSameLink } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { assertTargetWithinLimits, loadCaller, unavailable } from "../../threadAccess.ts";
+import {
+  assertSendableThread,
+  assertTargetWithinLimits,
+  loadCaller,
+  unavailable,
+} from "../../threadAccess.ts";
 import {
   WORKSHOP_FACTORY_READ_ACTIONS,
   WORKSHOP_PROFILE_READ_ACTIONS,
@@ -154,21 +165,14 @@ const stageEscalationGate = Effect.fn("WorkshopMcp.stageEscalationGate")(functio
 const delegationTracker = new Map<string, { hops: number; seenHashes: Set<string> }>();
 const TRACKER_MAX_KEYS = 512;
 
-function checkAndRecordDelegationHop(
+function checkDelegationHop(
   callerKey: string,
   targetAgentId: string,
   goal: string,
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
   const hash = `${targetAgentId}:${normalizeAskBodyHash(goal)}`;
-  let entry = delegationTracker.get(callerKey);
-  if (!entry) {
-    if (delegationTracker.size >= TRACKER_MAX_KEYS) {
-      const oldest = delegationTracker.keys().next().value;
-      if (oldest !== undefined) delegationTracker.delete(oldest);
-    }
-    entry = { hops: 0, seenHashes: new Set() };
-    delegationTracker.set(callerKey, entry);
-  }
+  const entry = delegationTracker.get(callerKey);
+  if (!entry) return { ok: true };
   if (entry.seenHashes.has(hash)) {
     return {
       ok: false,
@@ -181,9 +185,22 @@ function checkAndRecordDelegationHop(
       reason: `Delegation hop limit (${MAX_PEER_HOPS}) reached for this thread.`,
     };
   }
+  return { ok: true };
+}
+
+function recordDelegationHop(callerKey: string, targetAgentId: string, goal: string): void {
+  const hash = `${targetAgentId}:${normalizeAskBodyHash(goal)}`;
+  let entry = delegationTracker.get(callerKey);
+  if (!entry) {
+    if (delegationTracker.size >= TRACKER_MAX_KEYS) {
+      const oldest = delegationTracker.keys().next().value;
+      if (oldest !== undefined) delegationTracker.delete(oldest);
+    }
+    entry = { hops: 0, seenHashes: new Set() };
+    delegationTracker.set(callerKey, entry);
+  }
   entry.hops += 1;
   entry.seenHashes.add(hash);
-  return { ok: true };
 }
 
 export const resetDelegationTrackerForTests = () => {
@@ -268,11 +285,46 @@ const handleProfileWrite = Effect.fn("WorkshopMcp.handleProfileWrite")(function*
 
   if (input.action === "memory_add") {
     const target = input.target === "user" ? "user" : "memory";
+    const caller = yield* loadCaller();
+    const callingAgentId = yield* resolveCallingAgentId(scope.thread?.threadId);
+    const findings = scanImportSecurity({
+      soulMarkdown: content,
+      userMarkdown: "",
+      skills: [],
+    });
+    // Cross-project USER.md writes, plan-mode callers, cross-agent writes, or flagged content
+    // MUST go through explicit user review in Dashboard Inbox to prevent persistent prompt injection.
+    const mustStageForApproval =
+      target === "user" ||
+      findings.length > 0 ||
+      caller.limits.interactionMode === "plan" ||
+      (callingAgentId !== null && callingAgentId !== agent.id);
+    if (mustStageForApproval) {
+      const proposed = yield* workflows
+        .proposeLearning({
+          projectId,
+          agentId: agent.id,
+          target,
+          mode: "append",
+          title:
+            input.title ??
+            `Memory update for ${agent.name} (${target === "user" ? "USER.md" : "MEMORY.md"})`,
+          content,
+          threadId: scope.thread?.threadId ?? null,
+        })
+        .pipe(Effect.mapError(() => invalid("Failed to stage memory proposal.")));
+      return {
+        agentId: agent.id,
+        inboxItemId: proposed.inboxItemId,
+        message:
+          "Staged in Dashboard Inbox for explicit user review (user-wide memory, plan-mode caller, cross-agent write, or security finding requires approval).",
+      };
+    }
     const result = yield* catalog
       .appendMemoryEntry({
         agentId: agent.id,
         projectId,
-        target,
+        target: "memory",
         entry: content,
       })
       .pipe(Effect.mapError(() => invalid("Failed to append bounded memory entry.")));
@@ -280,8 +332,8 @@ const handleProfileWrite = Effect.fn("WorkshopMcp.handleProfileWrite")(function*
       agentId: agent.id,
       truncated: result.truncated,
       message: result.truncated
-        ? `Appended to ${target === "user" ? "USER.md" : "project MEMORY.md"} (oldest entries trimmed to stay within character cap).`
-        : `Appended to ${target === "user" ? "USER.md" : "project MEMORY.md"}.`,
+        ? "Appended to project MEMORY.md (oldest entries trimmed to stay within character cap)."
+        : "Appended to project MEMORY.md.",
     };
   }
 
@@ -406,9 +458,11 @@ const handleFactoryWrite = Effect.fn("WorkshopMcp.handleFactoryWrite")(function*
     if (targetShell.projectId !== projectId) {
       return yield* denied("Cannot continue a thread belonging to a different project.");
     }
+    yield* assertSendableThread(targetShell, caller.caller?.id);
     yield* assertTargetWithinLimits(caller.limits, targetShell, caller.scope.client);
     yield* assertSameLink(caller, targetShell);
 
+    const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
     const random = yield* SecureRandom.SecureRandom;
     yield* threads
       .sendToThread({
@@ -422,7 +476,24 @@ const handleFactoryWrite = Effect.fn("WorkshopMcp.handleFactoryWrite")(function*
         createdBy: "system",
         creationSource: "server",
       })
-      .pipe(Effect.mapError(unavailable));
+      .pipe(
+        Effect.provideService(DispatchModeLimit, { ...caller.limits, refused }),
+        Effect.catch(() =>
+          Effect.flatMap(Ref.get(refused), (refusal) =>
+            Effect.fail(
+              refusal === undefined
+                ? unavailable()
+                : new OrchestratorMcpFailure({
+                    code:
+                      refusal.mode === "runtime"
+                        ? "runtime_mode_escalation_denied"
+                        : "interaction_mode_escalation_denied",
+                    message: `Thread ${refusal.threadId} now runs in ${refusal.runtimeMode}/${refusal.interactionMode} mode, above this caller's limit.`,
+                  }),
+            ),
+          ),
+        ),
+      );
 
     return {
       status: "continued",
@@ -438,17 +509,40 @@ const handleFactoryWrite = Effect.fn("WorkshopMcp.handleFactoryWrite")(function*
     const goal = input.goal?.trim();
     if (!goal) return yield* invalid("`goal` is required for `workflow_start`.");
 
-    // Non-audit pipelines spawn editing workers; prevent a read-only/plan/approval-required caller
-    // from silently escalating into broader worker execution without explicit user approval.
-    if (
-      templateKey !== "scheduled-audit" &&
-      (caller.limits.interactionMode === "plan" ||
-        runtimeModeRank(caller.limits.runtimeMode) < runtimeModeRank("auto-accept-edits"))
-    ) {
+    const agentsService = yield* WorkshopAgentsService.WorkshopAgentsService;
+    const executionPolicy = yield* WorkshopExecutionPolicy.WorkshopExecutionPolicy;
+    const projectAgents = yield* agentsService
+      .listAgents(projectId)
+      .pipe(Effect.mapError(() => invalid("Failed to load project agents.")));
+    const assignedActive = projectAgents.filter(
+      (a) => a.isActive && a.providerInstanceId !== null && a.model !== null,
+    );
+
+    // Compute the broadest runtimeMode any step in this pipeline would request so a caller
+    // in approval-required, plan, or auto-accept-edits cannot silently escalate into auto/default.
+    let maxRequiredRank = runtimeModeRank("approval-required");
+    if (templateKey !== "scheduled-audit") {
+      for (const agent of assignedActive) {
+        if (agent.starterKey === "foreman") continue;
+        const mode = yield* executionPolicy.resolveRuntimeModeForAgent({
+          providerInstanceId: agent.providerInstanceId,
+          askBeforeActing: agent.askBeforeActing,
+          starterKey: agent.starterKey,
+          actions: agent.actions,
+        });
+        maxRequiredRank = Math.max(maxRequiredRank, runtimeModeRank(mode));
+      }
+    }
+
+    const interactionEscalates =
+      interactionModeRank("default") > interactionModeRank(caller.limits.interactionMode);
+    const runtimeEscalates = maxRequiredRank > runtimeModeRank(caller.limits.runtimeMode);
+
+    if (interactionEscalates || runtimeEscalates) {
       const inboxItemId = yield* stageEscalationGate({
         projectId,
         title: `Approve ${templateKey} workflow escalation`,
-        body: `Caller runs in ${caller.limits.runtimeMode}/${caller.limits.interactionMode}, which is narrower than the editing workers required by ${templateKey}.\n\nGoal: ${goal}`,
+        body: `Caller runs in ${caller.limits.runtimeMode}/${caller.limits.interactionMode}, which is narrower than the workers required by ${templateKey}.\n\nGoal: ${goal}`,
         agentId: yield* resolveCallingAgentId(scope.thread?.threadId),
         threadId: scope.thread?.threadId ?? null,
         payloadJson: encodeJsonText({ kind: "workflow_start", templateKey, goal }),
@@ -457,7 +551,7 @@ const handleFactoryWrite = Effect.fn("WorkshopMcp.handleFactoryWrite")(function*
         status: "escalation_required",
         inboxItemId,
         message:
-          "Staged an escalation approval gate in Dashboard Inbox because this caller's mode is narrower than the workflow's editing steps.",
+          "Staged an escalation approval gate in Dashboard Inbox because this caller's mode is narrower than the workflow's steps.",
       };
     }
 
@@ -468,6 +562,9 @@ const handleFactoryWrite = Effect.fn("WorkshopMcp.handleFactoryWrite")(function*
         templateKey,
         title: input.title,
         goal,
+        maxRuntimeMode: caller.limits.runtimeMode,
+        interactionMode: caller.limits.interactionMode,
+        stripAgentModeOptions: caller.limits.runtimeMode !== "full-access",
       })
       .pipe(
         Effect.mapError((error) =>
@@ -528,7 +625,7 @@ const handleFactoryWrite = Effect.fn("WorkshopMcp.handleFactoryWrite")(function*
   }
 
   const callerKey = scope.thread?.threadId ?? scope.requestNamespace;
-  const hopCheck = checkAndRecordDelegationHop(callerKey, targetAgent.id, goal);
+  const hopCheck = checkDelegationHop(callerKey, targetAgent.id, goal);
   if (!hopCheck.ok) {
     return yield* denied(hopCheck.reason);
   }
@@ -680,6 +777,8 @@ const handleFactoryWrite = Effect.fn("WorkshopMcp.handleFactoryWrite")(function*
       creationSource: "server",
     })
     .pipe(Effect.mapError(unavailable));
+
+  recordDelegationHop(callerKey, targetAgent.id, goal);
 
   const worktreePath = launched.projection.thread.worktreePath ?? null;
   const branch = launched.projection.thread.branch ?? plannedBranch;

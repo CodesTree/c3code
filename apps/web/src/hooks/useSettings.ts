@@ -370,10 +370,29 @@ const modelPreferencesMigrationTargetsAtom = Atom.make((get) =>
   }),
 ).pipe(Atom.withLabel("web-model-preferences-migration-targets"));
 
+const WORKSHOP_FLAGS_MIGRATED_STORAGE_KEY = "t3code:workshop:serverFlagsMigrated:v1";
+
+function hasMigratedWorkshopFlagsToServer(): boolean {
+  try {
+    return window.localStorage.getItem(WORKSHOP_FLAGS_MIGRATED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markWorkshopFlagsMigratedToServer(): void {
+  try {
+    window.localStorage.setItem(WORKSHOP_FLAGS_MIGRATED_STORAGE_KEY, "1");
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
 function workshopFlagsMigrationPatch(
   serverSettings: ServerSettings,
   clientSettings: ClientSettings,
 ) {
+  if (hasMigratedWorkshopFlagsToServer()) return null;
   const patch: {
     workshopEnabled?: boolean;
     workshopFactoryEnabled?: boolean;
@@ -401,6 +420,9 @@ function migrateModelPreferences(): void {
     const workshopPatch = workshopFlagsMigrationPatch(settings, clientSettingsSnapshot);
     if (!modelPatch && !workshopPatch) continue;
     attemptedMigrationGenerations.set(environmentId, generation);
+    if (workshopPatch) {
+      markWorkshopFlagsMigratedToServer();
+    }
     void runAtomCommand(
       appAtomRegistry,
       serverEnvironment.updateSettings,

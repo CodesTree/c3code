@@ -933,6 +933,7 @@ const make = Effect.gen(function* () {
     }
 
     if (action.type === "readSkill") {
+      if (!isSafeIdentifier(action.slug)) return yield* invalidInput;
       const row = yield* catalog.loadAgentRow(action.agentId);
       const paths = yield* catalog.resolvePaths(row, null);
       const skillFile = yield* catalog.assertContained(
@@ -1020,6 +1021,7 @@ const make = Effect.gen(function* () {
     }
 
     if (action.type === "deleteSkill") {
+      if (!isSafeIdentifier(action.slug)) return yield* invalidInput;
       const row = yield* catalog.loadAgentRow(action.agentId);
       const paths = yield* catalog.resolvePaths(row, null);
       const skillDir = yield* catalog.assertContained(path.join(paths.skillsDir, action.slug));

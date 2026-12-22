@@ -398,6 +398,7 @@ const make = Effect.gen(function* () {
     readonly startRound: number;
     readonly maxRounds: number;
     readonly maxMessages: number;
+    readonly maxPeerHops: number;
   }) {
     const projectOption = yield* projects.getById(input.projectId);
     if (Option.isNone(projectOption)) {
@@ -662,6 +663,9 @@ const make = Effect.gen(function* () {
 
         const assignedByLead =
           leadMember && leadAssignedAgentIds.has(speaker.agentId) ? leadMember : null;
+        if (assignedByLead !== null) {
+          leadAssignedAgentIds.delete(speaker.agentId);
+        }
         const speakerReplyRequired = replyRequired || assignedByLead !== null;
         const bootstrap = buildGroupSessionBootstrap({
           roomName: roomSnapshot.name,
@@ -866,13 +870,13 @@ const make = Effect.gen(function* () {
             metadata: { askedSlugs, askedNames },
           });
 
-          if (peerHopCount >= MAX_PEER_HOPS) {
+          if (peerHopCount >= input.maxPeerHops) {
             yield* appendRoomEvent({
               roomId: input.roomId,
               kind: "bounded",
               roundIndex,
               discussionId: input.discussionId,
-              content: `Paused after reaching the peer handoff hop limit (${MAX_PEER_HOPS}). Click Continue to keep going.`,
+              content: `Paused after reaching the peer handoff hop limit (${input.maxPeerHops}). Click Continue to keep going.`,
               metadata: { reason: "max_hops" },
             });
             const now = DateTime.formatIso(yield* DateTime.now);
@@ -990,6 +994,7 @@ const make = Effect.gen(function* () {
       readonly startRound: number;
       readonly maxRounds: number;
       readonly maxMessages: number;
+      readonly maxPeerHops: number;
     }) {
       const wrapped = driveDiscussion(input).pipe(
         Effect.onInterrupt(() =>
@@ -1302,6 +1307,7 @@ const make = Effect.gen(function* () {
       startRound: 0,
       maxRounds: MAX_DISCUSSION_ROUNDS,
       maxMessages: MAX_DISCUSSION_MESSAGES,
+      maxPeerHops: MAX_PEER_HOPS,
     });
   }, mapError);
 
@@ -1340,6 +1346,7 @@ const make = Effect.gen(function* () {
     const nextStartRound = room.activeRound + 1;
     const maxRounds = MAX_DISCUSSION_ROUNDS * (nextGrants + 1);
     const maxMessages = MAX_DISCUSSION_MESSAGES * (nextGrants + 1);
+    const maxPeerHops = MAX_PEER_HOPS * (nextGrants + 1);
     const now = DateTime.formatIso(yield* DateTime.now);
 
     yield* sql`
@@ -1360,6 +1367,7 @@ const make = Effect.gen(function* () {
       startRound: nextStartRound,
       maxRounds,
       maxMessages,
+      maxPeerHops,
     });
   }, mapError);
 

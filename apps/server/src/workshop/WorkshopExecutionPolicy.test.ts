@@ -118,6 +118,23 @@ describe("WorkshopExecutionPolicy", () => {
       model: "gemini-4-neon",
       usage: {
         inputTokens: 10_000,
+        cachedInputTokens: 6_000,
+        cacheCreationTokens: 1_000,
+        outputTokens: 500,
+        otherUsage: { inputTokens: 1_500, outputTokens: 250 },
+      },
+    });
+    assert.strictEqual(records.length, 2);
+    assert.strictEqual(records[0]!.totals.uncachedInputTokens, 3_000);
+    assert.strictEqual(records[1]!.totals.uncachedInputTokens, 1_500);
+    assert.strictEqual(records[1]!.totals.outputTokens, 250);
+  });
+
+  it("handles legacy single-record subtraction", () => {
+    const records = turnTokenUsageToPricedRecords({
+      model: "gemini-4-neon",
+      usage: {
+        inputTokens: 10_000,
         cachedInputTokens: 7_000,
         cacheCreationTokens: 1_000,
         outputTokens: 500,

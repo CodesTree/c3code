@@ -1585,7 +1585,7 @@ export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandl
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
-export const layerWorkshopToolkit = toolkitRegistration(WorkshopToolkit, WorkshopHandlers.layer);
+const layerWorkshopToolkit = toolkitRegistration(WorkshopToolkit, WorkshopHandlers.layer);
 
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,

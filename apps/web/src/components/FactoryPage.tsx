@@ -61,10 +61,11 @@ export default function FactoryPage() {
   const connectedIds = useConnectedEnvironmentIds();
   const connected = new Set(connectedIds);
   const projectList = useProjects().filter((project) => connected.has(project.environmentId));
-  const sessionGraphEnabled = useClientSettings(
+  const clientSessionGraphEnabled = useClientSettings(
     (settings) =>
       settings.labsWarningAccepted && settings.workshopEnabled && settings.sessionGraphEnabled,
   );
+  const labsWarningAccepted = useClientSettings((settings) => settings.labsWarningAccepted);
 
   const projectOptions = projectList.map((project) => ({
     key: graphKey(project.environmentId, project.id),
@@ -91,6 +92,12 @@ export default function FactoryPage() {
   } | null>(null);
 
   const allowed = useAtomValue(serverEnvironment.workshopFactory.permissionAtom(activeEnvId));
+  const activeServerSettings = useAtomValue(serverEnvironment.settingsValueAtom(activeEnvId));
+  const sessionGraphEnabled = activeServerSettings
+    ? labsWarningAccepted &&
+      activeServerSettings.workshopEnabled &&
+      activeServerSettings.sessionGraphEnabled
+    : clientSessionGraphEnabled;
   const sendFactory = useAtomCommand(serverEnvironment.workshopFactory, { reportFailure: false });
   const sendAgents = useAtomCommand(serverEnvironment.workshopAgents, { reportFailure: false });
 
@@ -173,19 +180,26 @@ export default function FactoryPage() {
 
   const hasActiveRun = hasActiveFactoryExecution(state);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Poll host state only while a group chat discussion or workflow pipeline is actively running so replies and step updates appear live.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Chained poll while a group chat discussion or workflow pipeline is actively running so slow remote responses never overlap.
   useEffect(() => {
     if (!projectReloadKey || !hasActiveRun) return;
     let active = true;
-    const timer = window.setInterval(() => {
-      void loadActiveProject().then((next) => {
-        if (!active || !next || !next.ok) return;
-        setState(next.state);
-      });
-    }, 1500);
+    let timerId: number | null = null;
+    const schedule = () => {
+      timerId = window.setTimeout(() => {
+        void loadActiveProject().then((next) => {
+          if (!active) return;
+          if (next && next.ok) {
+            setState(next.state);
+          }
+          schedule();
+        });
+      }, 1500);
+    };
+    schedule();
     return () => {
       active = false;
-      window.clearInterval(timer);
+      if (timerId !== null) window.clearTimeout(timerId);
     };
   }, [projectReloadKey, hasActiveRun]);
 

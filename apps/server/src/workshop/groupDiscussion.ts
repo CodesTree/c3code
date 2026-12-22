@@ -7,11 +7,9 @@ export const MAX_GROUP_ROOM_MEMBERS = 6;
 export const MAX_DISCUSSION_ROUNDS = 3;
 export const MAX_DISCUSSION_MESSAGES = 10;
 export const MAX_PEER_HOPS = 6;
-export const MAX_DELTA_LINES = 24;
-export const MAX_DELTA_CHARS = 24_000;
-export const MAX_LINE_CHARS = 3_000;
-
-export const PASS_TOKEN = "(pass)";
+const MAX_DELTA_LINES = 24;
+const MAX_DELTA_CHARS = 24_000;
+const MAX_LINE_CHARS = 3_000;
 
 // Openers of harness control frames that peer replies could try to spoof when republished in a user-role delta.
 const MEMBER_CONTROL_FRAME_RE =
@@ -188,7 +186,7 @@ function compactText(text: string, maxChars: number): string {
   return `${trimmed.slice(0, Math.max(0, maxChars - 1))}…`;
 }
 
-export function formatGroupTranscriptLine(
+function formatGroupTranscriptLine(
   event: WorkshopGroupRoomEvent,
   viewerAgentId: string,
 ): string | null {

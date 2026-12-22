@@ -122,7 +122,7 @@ export type ParsedGitHubTarget =
       readonly displayName: string;
     };
 
-export function parseGitHubImportUrl(rawUrl: string): ParsedGitHubTarget | null {
+function parseGitHubImportUrl(rawUrl: string): ParsedGitHubTarget | null {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());

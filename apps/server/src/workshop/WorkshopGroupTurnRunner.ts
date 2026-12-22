@@ -412,11 +412,15 @@ const make = Effect.gen(function* () {
     const key = memberSessionKey(input.roomId, input.agentId);
     const wantedSelectionKey = modelSelectionKey(input.modelSelection);
     const existing = (yield* Ref.get(sessionsRef)).get(key);
+    const fingerprintMatches =
+      input.bootstrapFingerprint === undefined ||
+      existing?.bootstrapFingerprint === input.bootstrapFingerprint;
     if (
       existing &&
       !existing.broken &&
       existing.selectionKey === wantedSelectionKey &&
-      existing.cwd === input.cwd
+      existing.cwd === input.cwd &&
+      (!existing.hasCompletedTurns || fingerprintMatches)
     ) {
       return existing;
     }
@@ -532,11 +536,15 @@ const make = Effect.gen(function* () {
             Effect.timeoutOrElse({
               duration: Duration.millis(TURN_TIMEOUT_MS),
               orElse: () =>
-                Effect.fail(
-                  new WorkshopGroupTurnError({
-                    reason: "timeout",
-                    detail: `${input.agentName} timed out waiting for a reply.`,
-                  }),
+                interruptRunningTurn.pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new WorkshopGroupTurnError({
+                        reason: "timeout",
+                        detail: `${input.agentName} timed out waiting for a reply.`,
+                      }),
+                    ),
+                  ),
                 ),
             }),
           );

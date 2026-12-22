@@ -62,6 +62,23 @@ interface InboxRow {
   readonly decided_at: string | null;
 }
 
+const EscalationPayloadSchema = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("delegate"),
+      agentId: Schema.String,
+      title: Schema.String,
+      goal: Schema.String,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("workflow_start"),
+      templateKey: Schema.Literals(["feature-delivery", "bugfix-triage", "scheduled-audit"]),
+      goal: Schema.String,
+    }),
+  ]),
+);
+const decodeEscalationPayload = Schema.decodeUnknownOption(EscalationPayloadSchema);
+
 const isFactoryError = Schema.is(WorkshopFactoryV2Error);
 const unavailable = new WorkshopFactoryV2Error({ reason: "unavailable" });
 const invalidState = new WorkshopFactoryV2Error({ reason: "invalidState" });
@@ -692,6 +709,35 @@ const make = Effect.gen(function* () {
               updated_at = ${now}
           WHERE project_id = ${action.projectId}
         `;
+
+        // Execute approved escalation payloads staged by narrower-mode MCP callers.
+        if (item.gate_kind === "escalation") {
+          const decodedPayload = decodeEscalationPayload(item.action_payload_json);
+          if (Option.isSome(decodedPayload)) {
+            const payload = decodedPayload.value;
+            if (payload.kind === "delegate") {
+              const target = yield* agentsService.getAgentProfile(
+                payload.agentId,
+                action.projectId,
+              );
+              if (target.starterKey !== "foreman") {
+                yield* launchIsolatedWorkerSession({
+                  projectId: action.projectId,
+                  ownerAgent: target,
+                  kind: target.actions.fileEdits ? "coding" : "general_subagent",
+                  title: payload.title,
+                  prompt: payload.goal,
+                });
+              }
+            } else if (payload.kind === "workflow_start") {
+              yield* workflowsService.startWorkflow({
+                projectId: action.projectId,
+                templateKey: payload.templateKey,
+                goal: payload.goal,
+              });
+            }
+          }
+        }
       }
 
       const state = yield* loadState(action.projectId);

@@ -208,6 +208,9 @@ import * as VcsProvisioningService from "../src/vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
 import * as WorkflowRuntime from "../src/workflows/WorkflowRuntime.ts";
 import * as Workflows from "../src/workflows/Workflows.ts";
+import * as WorkshopAgentsService from "../src/workshop/WorkshopAgentsService.ts";
+import * as WorkshopFactoryService from "../src/workshop/WorkshopFactoryService.ts";
+import * as WorkshopSessionGraph from "../src/workshop/WorkshopSessionGraph.ts";
 // oxlint-disable-next-line t3code/no-layout-command-approval-writes -- Test harness mounts Ws.layer which requires LayoutCommandApprovalWrites.
 import * as LayoutCommandApprovalWrites from "../src/workspace/LayoutCommandApprovalWrites.ts";
 import { ThreadWorktreeRestore } from "../src/workspace/restoreMissingWorktree.ts";
@@ -1383,6 +1386,13 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
         Workflows.layerDisabled,
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
+        Layer.mock(WorkshopAgentsService.WorkshopAgentsService)({
+          ensureStarterAgents: Effect.void,
+        }),
+        Layer.mock(WorkshopFactoryService.WorkshopFactoryService)({
+          reconcileInterruptedOnStartup: Effect.succeed(0),
+        }),
+        Layer.mock(WorkshopSessionGraph.WorkshopSessionGraph)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(FeedbackStore.FeedbackStore)({}),
         Layer.mock(SecretResolver.SecretResolver)({}),

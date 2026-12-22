@@ -46,15 +46,23 @@ const TurnPayloadSchema = Schema.fromJsonString(
           reasoningTokens: Schema.optional(Schema.Number),
           models: Schema.optional(Schema.Array(Schema.String)),
           otherUsage: Schema.optional(
-            Schema.Array(
+            Schema.Union([
               Schema.Struct({
-                model: Schema.optional(Schema.NullOr(Schema.String)),
                 inputTokens: Schema.optional(Schema.Number),
                 outputTokens: Schema.optional(Schema.Number),
                 cachedInputTokens: Schema.optional(Schema.Number),
                 cacheCreationTokens: Schema.optional(Schema.Number),
               }),
-            ),
+              Schema.Array(
+                Schema.Struct({
+                  model: Schema.optional(Schema.NullOr(Schema.String)),
+                  inputTokens: Schema.optional(Schema.Number),
+                  outputTokens: Schema.optional(Schema.Number),
+                  cachedInputTokens: Schema.optional(Schema.Number),
+                  cacheCreationTokens: Schema.optional(Schema.Number),
+                }),
+              ),
+            ]),
           ),
         }),
       ),
@@ -168,6 +176,12 @@ export function turnTokenUsageToPricedRecords(input: {
     readonly reasoningTokens?: number | undefined;
     readonly models?: ReadonlyArray<string> | undefined;
     readonly otherUsage?:
+      | {
+          readonly inputTokens?: number | undefined;
+          readonly outputTokens?: number | undefined;
+          readonly cachedInputTokens?: number | undefined;
+          readonly cacheCreationTokens?: number | undefined;
+        }
       | ReadonlyArray<{
           readonly model?: string | null | undefined;
           readonly inputTokens?: number | undefined;
@@ -203,7 +217,13 @@ export function turnTokenUsageToPricedRecords(input: {
     });
   }
 
-  for (const sub of input.usage.otherUsage ?? []) {
+  const otherUsageEntries =
+    input.usage.otherUsage === undefined
+      ? []
+      : Array.isArray(input.usage.otherUsage)
+        ? input.usage.otherUsage
+        : [input.usage.otherUsage];
+  for (const sub of otherUsageEntries) {
     const subCached = Math.max(0, Math.round(sub.cachedInputTokens ?? 0));
     const subCacheCreation = Math.max(0, Math.round(sub.cacheCreationTokens ?? 0));
     const subRawInput = Math.max(0, Math.round(sub.inputTokens ?? 0));
@@ -211,7 +231,7 @@ export function turnTokenUsageToPricedRecords(input: {
     const subOutput = Math.max(0, Math.round(sub.outputTokens ?? 0));
     if (subUncached > 0 || subCached > 0 || subCacheCreation > 0 || subOutput > 0) {
       records.push({
-        model: sub.model?.trim() || primaryModel,
+        model: ("model" in sub ? sub.model?.trim() : undefined) || primaryModel,
         totals: {
           uncachedInputTokens: NonNegativeInt.make(subUncached),
           cachedInputTokens: NonNegativeInt.make(subCached),
@@ -389,6 +409,7 @@ const make = Effect.gen(function* () {
             cachedInputTokens: row.cached_input_tokens,
             cacheCreationTokens: row.cache_creation_tokens,
             outputTokens: row.output_tokens,
+            reasoningTokens: row.reasoning_tokens,
           },
         }),
       );

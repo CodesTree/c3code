@@ -514,7 +514,16 @@ const make = Effect.gen(function* () {
     const bullet = trimmed.startsWith("- ") ? trimmed : `- ${trimmed}`;
     const combined = existing ? `${existing}\n${bullet}\n` : `${bullet}\n`;
     const truncated = combined.length > maxChars;
-    const finalContent = truncated ? combined.slice(0, maxChars) : combined;
+    let finalContent = combined;
+    if (truncated) {
+      // Drop oldest lines from the front so the newly appended entry is preserved.
+      const lines = combined.split("\n");
+      while (lines.length > 1 && lines.join("\n").length > maxChars) {
+        lines.shift();
+      }
+      const joined = lines.join("\n");
+      finalContent = joined.length > maxChars ? joined.slice(joined.length - maxChars) : joined;
+    }
     yield* writeMarkdownFile(targetPath, finalContent);
     return { content: finalContent, truncated };
   }, mapToAgentsError);

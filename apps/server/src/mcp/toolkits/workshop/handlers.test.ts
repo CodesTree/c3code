@@ -65,6 +65,8 @@ function makeShell(
     providerInstanceId: ProviderInstanceId.make("antigravity"),
     activeRunId: "run-active-1",
     pendingBackgroundTasks: [],
+    lineage: { parentThreadId: null, kind: "root" },
+    creationSource: "server",
     branch: null,
     worktreePath: null,
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -326,6 +328,21 @@ it.effect(
       const readData = parseResult(readRes);
       expect(String(readData.memoryMarkdown)).toContain("vp run check");
 
+      // 3b. Cross-project USER.md write is staged for user approval rather than written directly.
+      const userAddRes = yield* mcp
+        .callTool({
+          name: "workshop_profile",
+          arguments: {
+            action: "memory_add",
+            agentId: builder.slug,
+            target: "user",
+            content: "Prefer concise bullet lists.",
+          },
+        })
+        .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, makeScope()));
+      expect(userAddRes.isError).not.toBe(true);
+      expect(parseResult(userAddRes).inboxItemId).toBeTruthy();
+
       // 4. skill_propose stages a learning_proposal Inbox item instead of writing directly.
       const proposeRes = yield* mcp
         .callTool({
@@ -389,6 +406,19 @@ it.effect(
         SELECT gate_kind, status FROM workshop_inbox_items WHERE id = ${String(parsed.inboxItemId)}
       `;
       expect(gates[0]).toEqual({ gate_kind: "escalation", status: "open" });
+
+      // Approving the escalation gate via WorkshopFactoryService executes the staged delegation!
+      const factory = yield* WorkshopFactoryService.WorkshopFactoryService;
+      yield* factory.handle({
+        action: {
+          type: "resolveInboxItem",
+          projectId: PROJECT_ID,
+          itemId: String(parsed.inboxItemId),
+          decision: "approved",
+        },
+      });
+      expect(launched).toHaveLength(1);
+      expect(launched[0]!.text).toContain("Implement the new payment endpoint");
     }).pipe(
       Effect.provide(makeTestLayer({ callerRuntimeMode: "approval-required", launched, sent })),
     );
