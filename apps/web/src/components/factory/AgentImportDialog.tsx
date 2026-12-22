@@ -170,8 +170,10 @@ export function AgentImportDialog({
         <DialogPanel>
           {!preview ? (
             <div className="flex flex-col gap-3">
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5" role="tablist">
                 <Button
+                  role="tab"
+                  aria-selected={sourceTab === "upload"}
                   size="xs"
                   variant={sourceTab === "upload" ? "secondary" : "outline"}
                   onClick={() => setSourceTab("upload")}
@@ -180,6 +182,8 @@ export function AgentImportDialog({
                   {gt`Upload file / folder`}
                 </Button>
                 <Button
+                  role="tab"
+                  aria-selected={sourceTab === "localPath"}
                   size="xs"
                   variant={sourceTab === "localPath" ? "secondary" : "outline"}
                   onClick={() => setSourceTab("localPath")}
@@ -188,6 +192,8 @@ export function AgentImportDialog({
                   {gt`Local path`}
                 </Button>
                 <Button
+                  role="tab"
+                  aria-selected={sourceTab === "githubUrl"}
                   size="xs"
                   variant={sourceTab === "githubUrl" ? "secondary" : "outline"}
                   onClick={() => setSourceTab("githubUrl")}

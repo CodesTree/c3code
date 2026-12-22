@@ -419,7 +419,7 @@ export default function FactoryPage() {
             <div
               className={
                 inspectRef
-                  ? "hidden min-w-0 flex-1 flex-col lg:flex"
+                  ? "hidden min-w-0 flex-1 flex-col 2xl:flex"
                   : "flex min-w-0 flex-1 flex-col"
               }
             >
