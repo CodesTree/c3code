@@ -171,6 +171,10 @@ export interface McpInvocationScope {
   readonly workflows?: boolean;
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
   readonly threadGroups?: boolean;
+  /** True while Labs → Workshop is on here; `/mcp` reads it per request. Unset is off. */
+  readonly workshopEnabled?: boolean;
+  /** True while Labs → Workshop Factory is on here; `/mcp` reads it per request. Unset is off. */
+  readonly workshopFactoryEnabled?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -266,6 +270,20 @@ export const hiddenWhileThreadGroupsOff = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.threadGroups === true;
+};
+
+/** `McpSchema.EnabledWhen` for Workshop profile/memory tools. Discovery only: the handler refuses the call too. */
+export const hiddenWhileWorkshopOff = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.workshopEnabled === true;
+};
+
+/** `McpSchema.EnabledWhen` for Workshop Factory delegation/workflow tools. Discovery only: the handler refuses the call too. */
+export const hiddenWhileWorkshopFactoryOff = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.workshopEnabled === true && scope?.workshopFactoryEnabled === true;
 };
 
 /** `McpSchema.EnabledWhen` for agent feedback tools, for every client including `t3 feedback`. */

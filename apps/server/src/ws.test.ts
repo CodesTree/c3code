@@ -1690,8 +1690,12 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
   Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
   Layer.mock(NpmRelease.NpmRelease)({}),
-  Layer.mock(WorkshopAgentsService.WorkshopAgentsService)({}),
-  Layer.mock(WorkshopFactoryService.WorkshopFactoryService)({}),
+  Layer.mock(WorkshopAgentsService.WorkshopAgentsService)({
+    ensureStarterAgents: Effect.void,
+  }),
+  Layer.mock(WorkshopFactoryService.WorkshopFactoryService)({
+    reconcileInterruptedOnStartup: Effect.succeed(0),
+  }),
   Layer.mock(WorkshopSessionGraph.WorkshopSessionGraph)({}),
   Layer.mock(SessionStore.SessionStore)({ cookieName: "config-test", legacyCookieName: undefined }),
   Layer.mock(SourceControlDiscovery.SourceControlDiscovery)({}),

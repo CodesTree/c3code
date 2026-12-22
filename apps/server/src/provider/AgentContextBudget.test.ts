@@ -58,6 +58,11 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
+import { WorkshopAgentCatalog } from "../workshop/WorkshopAgentCatalog.ts";
+import { WorkshopAgentsService } from "../workshop/WorkshopAgentsService.ts";
+import { WorkshopExecutionPolicy } from "../workshop/WorkshopExecutionPolicy.ts";
+import { WorkshopFactoryService } from "../workshop/WorkshopFactoryService.ts";
+import { WorkshopWorkflowService } from "../workshop/WorkshopWorkflowService.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
@@ -114,6 +119,11 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadManagementService)({}),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
+  Layer.mock(WorkshopAgentCatalog)({}),
+  Layer.mock(WorkshopAgentsService)({}),
+  Layer.mock(WorkshopExecutionPolicy)({}),
+  Layer.mock(WorkshopFactoryService)({}),
+  Layer.mock(WorkshopWorkflowService)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const utf8Bytes = (text: string) => Buffer.byteLength(text, "utf8");

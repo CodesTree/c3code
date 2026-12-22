@@ -169,10 +169,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as WorkshopAgentsService from "./workshop/WorkshopAgentsService.ts";
 import * as WorkshopFactoryService from "./workshop/WorkshopFactoryService.ts";
-import * as WorkshopGroupRoomsService from "./workshop/WorkshopGroupRoomsService.ts";
-import * as WorkshopGroupTurnRunner from "./workshop/WorkshopGroupTurnRunner.ts";
 import * as WorkshopSessionGraph from "./workshop/WorkshopSessionGraph.ts";
-import * as WorkshopWorkflowService from "./workshop/WorkshopWorkflowService.ts";
 import { isWorkshopHostAuthorized } from "./workshop/workshopAuth.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -5034,28 +5031,4 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(
-  Layer.provide(
-    (() => {
-      // Hoist shared Workshop services once so rooms, workflows, and agents share a single runtime instance.
-      const workshopAgentsLayer = WorkshopAgentsService.layer;
-      const workshopGroupRoomsLayer = WorkshopGroupRoomsService.layer.pipe(
-        Layer.provide(Layer.mergeAll(workshopAgentsLayer, WorkshopGroupTurnRunner.layer)),
-      );
-      const workshopWorkflowsLayer = WorkshopWorkflowService.layer.pipe(
-        Layer.provide(Layer.mergeAll(workshopAgentsLayer, workshopGroupRoomsLayer)),
-      );
-      const workshopFactoryLayer = WorkshopFactoryService.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(workshopAgentsLayer, workshopGroupRoomsLayer, workshopWorkflowsLayer),
-        ),
-      );
-      return Layer.mergeAll(
-        NpmRelease.layer,
-        workshopAgentsLayer,
-        workshopFactoryLayer,
-        WorkshopSessionGraph.layer,
-      );
-    })(),
-  ),
-);
+).pipe(Layer.provide(NpmRelease.layer));
