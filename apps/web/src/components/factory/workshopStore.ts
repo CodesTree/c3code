@@ -235,3 +235,37 @@ export function reconcileAgentMutationIntoState(
   }
   return { state: prev, needsFullRefresh: true };
 }
+
+export interface FactoryProjectOptionLike {
+  readonly key: string;
+  readonly scopedKey: string;
+  readonly logicalProjectKey: string;
+}
+
+/**
+ * Resolves the active Software Factory project in priority order so switching projects in the
+ * sidebar, Command Palette, chat, or Factory dropdown always lands on the same project.
+ */
+export function resolveFactoryProjectOption<T extends FactoryProjectOptionLike>(input: {
+  readonly options: readonly T[];
+  readonly lastUsedProjectKey: string | null;
+  readonly sidebarProjectScopeKeys: readonly string[];
+  readonly storedFactoryProjectKey: string;
+}): T | null {
+  const { options, lastUsedProjectKey, sidebarProjectScopeKeys, storedFactoryProjectKey } = input;
+  if (options.length === 0) return null;
+  if (lastUsedProjectKey) {
+    const byLastUsed = options.find((option) => option.scopedKey === lastUsedProjectKey);
+    if (byLastUsed) return byLastUsed;
+  }
+  if (sidebarProjectScopeKeys.length === 1) {
+    const scopeKey = sidebarProjectScopeKeys[0];
+    const bySidebarScope = options.find((option) => option.logicalProjectKey === scopeKey);
+    if (bySidebarScope) return bySidebarScope;
+  }
+  if (storedFactoryProjectKey) {
+    const byStored = options.find((option) => option.key === storedFactoryProjectKey);
+    if (byStored) return byStored;
+  }
+  return options[0] ?? null;
+}

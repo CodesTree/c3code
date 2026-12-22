@@ -1,5 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedProjectKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import type {
   EnvironmentId,
   ProjectId,
@@ -14,12 +22,19 @@ import { ArrowUpRightIcon, NetworkIcon, XIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { isElectron } from "~/env";
+import {
+  LAST_USED_PROJECT_STORAGE_KEY,
+  lastUsedProjectKeySchema,
+  writeLastUsedProjectKey,
+} from "../hooks/useHandleNewThread";
+import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useClientSettings } from "../hooks/useSettings";
 import { useProjects } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { useUiStateStore } from "../uiStateStore";
 import { FactoryAgentsTab } from "./factory/FactoryAgentsTab";
 import { FactoryDashboardTab } from "./factory/FactoryDashboardTab";
 import { FactoryGroupChatTab } from "./factory/FactoryGroupChatTab";
@@ -27,6 +42,7 @@ import {
   extractWorkshopFailureReason,
   hasActiveFactoryExecution,
   reconcileAgentMutationIntoState,
+  resolveFactoryProjectOption,
 } from "./factory/workshopStore";
 import { graphKey } from "./sessionGraph";
 import { Button } from "./ui/button";
@@ -66,30 +82,57 @@ export default function FactoryPage() {
       settings.labsWarningAccepted && settings.workshopEnabled && settings.sessionGraphEnabled,
   );
   const labsWarningAccepted = useClientSettings((settings) => settings.labsWarningAccepted);
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const sidebarProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
+  const [lastUsedProjectKey] = useLocalStorage(
+    LAST_USED_PROJECT_STORAGE_KEY,
+    null,
+    lastUsedProjectKeySchema,
+  );
+  const [storedFactoryProjectKey, setStoredFactoryProjectKey] = useState(readStoredProjectKey);
 
   const projectOptions = projectList.map((project) => ({
     key: graphKey(project.environmentId, project.id),
+    scopedKey: scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
+    logicalProjectKey: deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings),
     environmentId: project.environmentId,
     projectId: project.id,
     label: connected.size > 1 ? `${project.title} · ${project.environmentId}` : project.title,
   }));
 
-  const [selectedProjectKey, setSelectedProjectKey] = useState(
-    () => readStoredProjectKey() || (projectOptions[0]?.key ?? ""),
-  );
-  const activeProject =
-    projectOptions.find((option) => option.key === selectedProjectKey) ?? projectOptions[0] ?? null;
+  const activeProject = resolveFactoryProjectOption({
+    options: projectOptions,
+    lastUsedProjectKey,
+    sidebarProjectScopeKeys,
+    storedFactoryProjectKey,
+  });
   const activeEnvId: EnvironmentId = activeProject?.environmentId ?? ("" as EnvironmentId);
   const activeProjectId: ProjectId | null = activeProject?.projectId ?? null;
+  const projectReloadKey = activeProject ? activeProject.key : "";
 
   const [tab, setTab] = useState<FactoryTab>("group_chat");
-  const [state, setState] = useState<WorkshopFactoryV2State | null>(null);
-  const [inspectThreadId, setInspectThreadId] = useState<ThreadId | null>(null);
+  const [loadedState, setLoadedState] = useState<{
+    readonly projectKey: string;
+    readonly data: WorkshopFactoryV2State;
+  } | null>(null);
+  const [inspectTarget, setInspectTarget] = useState<{
+    readonly projectKey: string;
+    readonly threadId: ThreadId;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorBanner, setErrorBanner] = useState<{
+    readonly projectKey: string;
     readonly reason: string;
     readonly message: string;
   } | null>(null);
+
+  const state = loadedState?.projectKey === projectReloadKey ? loadedState.data : null;
+  const visibleErrorBanner = errorBanner?.projectKey === projectReloadKey ? errorBanner : null;
+  const inspectThreadId =
+    inspectTarget?.projectKey === projectReloadKey ? inspectTarget.threadId : null;
+  const handleInspectThread = (threadId: ThreadId | null) => {
+    setInspectTarget(threadId ? { projectKey: projectReloadKey, threadId } : null);
+  };
 
   const allowed = useAtomValue(serverEnvironment.workshopFactory.permissionAtom(activeEnvId));
   const activeServerSettings = useAtomValue(serverEnvironment.settingsValueAtom(activeEnvId));
@@ -155,23 +198,23 @@ export default function FactoryPage() {
   }
 
   async function refreshProjectState(
+    projectKey: string,
     environmentId: EnvironmentId,
     projectId: ProjectId,
     options?: { readonly preserveError?: boolean },
   ) {
     const next = await fetchProjectState(environmentId, projectId);
     if (next.ok) {
-      setState(next.state);
+      setLoadedState({ projectKey, data: next.state });
       if (!options?.preserveError) {
         setErrorBanner(null);
       }
       return true;
     }
-    setErrorBanner({ reason: next.reason, message: next.error });
+    setErrorBanner({ projectKey, reason: next.reason, message: next.error });
     return false;
   }
 
-  const projectReloadKey = activeProject ? activeProject.key : "";
   const loadActiveProject = useEffectEvent(() =>
     activeProject
       ? fetchProjectState(activeProject.environmentId, activeProject.projectId)
@@ -190,7 +233,7 @@ export default function FactoryPage() {
         void loadActiveProject().then((next) => {
           if (!active) return;
           if (next && next.ok) {
-            setState(next.state);
+            setLoadedState({ projectKey: projectReloadKey, data: next.state });
           }
           schedule();
         });
@@ -210,10 +253,10 @@ export default function FactoryPage() {
     void loadActiveProject().then((next) => {
       if (!active || !next) return;
       if (next.ok) {
-        setState(next.state);
+        setLoadedState({ projectKey: projectReloadKey, data: next.state });
         setErrorBanner(null);
       } else {
-        setErrorBanner({ reason: next.reason, message: next.error });
+        setErrorBanner({ projectKey: projectReloadKey, reason: next.reason, message: next.error });
       }
     });
     return () => {
@@ -223,6 +266,7 @@ export default function FactoryPage() {
 
   async function handleFactoryAction(action: WorkshopFactoryV2Action): Promise<boolean> {
     if (!activeProject) return false;
+    const targetProjectKey = activeProject.key;
     setBusy(true);
     setErrorBanner(null);
     const result = await sendFactory({
@@ -231,20 +275,24 @@ export default function FactoryPage() {
     });
     setBusy(false);
     if (result._tag === "Success") {
-      setState(result.value.state);
+      setLoadedState({ projectKey: targetProjectKey, data: result.value.state });
       return true;
     }
     const reason = extractWorkshopFailureReason(result.cause);
-    setErrorBanner({ reason, message: errorLabel(reason) });
+    setErrorBanner({ projectKey: targetProjectKey, reason, message: errorLabel(reason) });
     // Keep the action's error visible while refreshing state so it does not flash and disappear.
-    await refreshProjectState(activeProject.environmentId, activeProject.projectId, {
-      preserveError: true,
-    });
+    await refreshProjectState(
+      targetProjectKey,
+      activeProject.environmentId,
+      activeProject.projectId,
+      { preserveError: true },
+    );
     return false;
   }
 
   async function handleAgentAction(action: WorkshopAgentsAction) {
     if (!activeProject) return null;
+    const targetProjectKey = activeProject.key;
     setBusy(true);
     setErrorBanner(null);
     const result = await sendAgents({
@@ -257,11 +305,15 @@ export default function FactoryPage() {
         agents: result.value.agents,
         agent: result.value.agent,
       });
-      if (reconciled.state !== state) {
-        setState(reconciled.state);
+      if (reconciled.state !== state && reconciled.state !== null) {
+        setLoadedState({ projectKey: targetProjectKey, data: reconciled.state });
       }
       if (reconciled.needsFullRefresh) {
-        await refreshProjectState(activeProject.environmentId, activeProject.projectId);
+        await refreshProjectState(
+          targetProjectKey,
+          activeProject.environmentId,
+          activeProject.projectId,
+        );
       }
       return {
         agent: result.value.agent,
@@ -273,7 +325,7 @@ export default function FactoryPage() {
       };
     }
     const reason = extractWorkshopFailureReason(result.cause);
-    setErrorBanner({ reason, message: errorLabel(reason) });
+    setErrorBanner({ projectKey: targetProjectKey, reason, message: errorLabel(reason) });
     return null;
   }
 
@@ -308,9 +360,12 @@ export default function FactoryPage() {
               value={activeProject.key}
               onValueChange={(value) => {
                 if (!value) return;
-                setSelectedProjectKey(value);
-                writeStoredProjectKey(value);
-                setInspectThreadId(null);
+                const chosen = projectOptions.find((option) => option.key === value);
+                if (!chosen) return;
+                setStoredFactoryProjectKey(chosen.key);
+                writeStoredProjectKey(chosen.key);
+                writeLastUsedProjectKey(scopeProjectRef(chosen.environmentId, chosen.projectId));
+                setInspectTarget(null);
               }}
             >
               <SelectTrigger size="sm" aria-label={gt`Project`}>
@@ -376,16 +431,16 @@ export default function FactoryPage() {
             </Button>
           </div>
 
-          {errorBanner && (
+          {visibleErrorBanner && (
             <div
               role="alert"
               className="flex items-center justify-between gap-2 border-b bg-destructive/10 px-4 py-2 text-xs text-destructive-foreground"
             >
-              <span className="min-w-0 flex-1">{errorBanner.message}</span>
+              <span className="min-w-0 flex-1">{visibleErrorBanner.message}</span>
               <div className="flex shrink-0 items-center gap-1.5">
-                {(errorBanner.reason === "pausedByGate" ||
-                  errorBanner.reason === "budgetExceeded" ||
-                  errorBanner.reason === "loopLimitExceeded") &&
+                {(visibleErrorBanner.reason === "pausedByGate" ||
+                  visibleErrorBanner.reason === "budgetExceeded" ||
+                  visibleErrorBanner.reason === "loopLimitExceeded") &&
                   tab !== "dashboard" && (
                     <Button
                       size="xs"
@@ -429,32 +484,34 @@ export default function FactoryPage() {
                 </div>
               ) : tab === "dashboard" ? (
                 <FactoryDashboardTab
+                  key={activeProject.key}
                   projectId={activeProjectId}
                   state={state}
                   busy={busy || !allowed}
                   onFactoryAction={handleFactoryAction}
-                  onInspectThread={setInspectThreadId}
+                  onInspectThread={handleInspectThread}
                   onOpenNativeThread={handleOpenNativeThread}
                 />
               ) : tab === "group_chat" ? (
                 <FactoryGroupChatTab
-                  key={activeProjectId}
+                  key={activeProject.key}
                   environmentId={activeProject.environmentId}
                   projectId={activeProjectId}
                   state={state}
                   busy={busy || !allowed}
                   onFactoryAction={handleFactoryAction}
                   onAgentAction={handleAgentAction}
-                  onInspectThread={setInspectThreadId}
+                  onInspectThread={handleInspectThread}
                 />
               ) : (
                 <FactoryAgentsTab
+                  key={activeProject.key}
                   environmentId={activeProject.environmentId}
                   projectId={activeProjectId}
                   agents={state.availableAgents}
                   busy={busy || !allowed}
                   onAgentAction={handleAgentAction}
-                  onInspectThread={setInspectThreadId}
+                  onInspectThread={handleInspectThread}
                   onOpenNativeThread={handleOpenNativeThread}
                 />
               )}
@@ -467,7 +524,7 @@ export default function FactoryPage() {
                     size="icon-sm"
                     variant="ghost"
                     aria-label={gt`Close session preview`}
-                    onClick={() => setInspectThreadId(null)}
+                    onClick={() => setInspectTarget(null)}
                   >
                     <XIcon />
                   </Button>

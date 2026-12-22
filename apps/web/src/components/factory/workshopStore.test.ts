@@ -11,6 +11,7 @@ import {
   hasActiveFactoryExecution,
   reconcileAgentMutationIntoState,
   resolveEffectiveProjectMcpNames,
+  resolveFactoryProjectOption,
   WORKSHOP_ROLE_TEMPLATES,
 } from "./workshopStore";
 
@@ -185,5 +186,45 @@ describe("workshopStore", () => {
       "docs_adr_writer",
       "release_coordinator",
     ]);
+  });
+
+  it("resolves Factory project from last-used project before stale session storage", () => {
+    const c3 = {
+      key: '["env-local","project-c3"]',
+      scopedKey: "env-local:project-c3",
+      logicalProjectKey: "logical:c3",
+    };
+    const next = {
+      key: '["env-local","project-next"]',
+      scopedKey: "env-local:project-next",
+      logicalProjectKey: "logical:next",
+    };
+
+    expect(
+      resolveFactoryProjectOption({
+        options: [c3, next],
+        lastUsedProjectKey: next.scopedKey,
+        sidebarProjectScopeKeys: [],
+        storedFactoryProjectKey: c3.key,
+      }),
+    ).toBe(next);
+
+    expect(
+      resolveFactoryProjectOption({
+        options: [c3, next],
+        lastUsedProjectKey: null,
+        sidebarProjectScopeKeys: [next.logicalProjectKey],
+        storedFactoryProjectKey: c3.key,
+      }),
+    ).toBe(next);
+
+    expect(
+      resolveFactoryProjectOption({
+        options: [c3, next],
+        lastUsedProjectKey: null,
+        sidebarProjectScopeKeys: [],
+        storedFactoryProjectKey: next.key,
+      }),
+    ).toBe(next);
   });
 });
